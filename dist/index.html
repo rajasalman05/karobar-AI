@@ -24,11 +24,13 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 
 .app{height:100%;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr)}
 .top{grid-row:1;display:flex;align-items:center;gap:10px;padding:8px 14px;background:#fff;border-bottom:1px solid var(--line)}
-.top img{height:42px;width:auto;max-width:56%;object-fit:contain;object-position:left}
+.top img{height:42px;width:auto;max-width:44%;object-fit:contain;object-position:left}
+.sync span{white-space:nowrap}
 .sync{margin-left:auto;font-size:12px;font-weight:600;color:var(--muted);display:flex;align-items:center;gap:6px;text-align:right}
 .sync i{width:8px;height:8px;border-radius:50%;background:#9aa9a0;flex:none}
-.sync[data-s=cloud] i{background:var(--leaf)}.sync[data-s=saving] i,.sync[data-s=demo] i,.sync[data-s=waiting] i{background:#e59a13}.sync[data-s=readonly] i,.sync[data-s=full] i{background:var(--dene)}
+.sync[data-s=cloud] i{background:var(--leaf)}.sync[data-s=saving] i,.sync[data-s=demo] i,.sync[data-s=waiting] i{background:#e59a13}.sync[data-s=readonly] i,.sync[data-s=full] i,.sync[data-s=unsaved] i{background:var(--dene)}
 .iconbtn{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;border:1px solid var(--line);background:#fff;flex:none}
+.banner .btn{white-space:nowrap;flex:none}
 .banner{grid-row:2;background:#fff1cc;border-bottom:1px solid #ecd48a;padding:7px 14px;font-size:14px;display:flex;gap:10px;align-items:center;justify-content:space-between}
 main{grid-row:3;overflow-y:auto;padding:14px 14px 24px;min-height:0}
 .wrap{max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
@@ -45,7 +47,7 @@ main{grid-row:3;overflow-y:auto;padding:14px 14px 24px;min-height:0}
 .hero .date{font-size:13px;color:#bfe3c6}
 .hero dl{display:grid;grid-template-columns:repeat(2,1fr);gap:1px;background:rgba(255,255,255,.14);margin:14px 0 0;border-radius:12px;overflow:hidden}
 .hero dl div{background:var(--forest);padding:9px 10px}
-.hero dt{font-size:12px;color:#bfe3c6}.hero dd{margin:0;font:700 17px var(--display);font-variant-numeric:tabular-nums}
+.hero dt{font-size:13px;color:#bfe3c6}.hero dd{margin:0;font:700 17px var(--display);font-variant-numeric:tabular-nums}
 
 .quick{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .quick button{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 6px;display:flex;flex-direction:column;align-items:center;gap:6px;font-weight:600;font-size:13px;text-align:center}
@@ -65,10 +67,11 @@ main{grid-row:3;overflow-y:auto;padding:14px 14px 24px;min-height:0}
 .grow b{display:block;font-weight:600}.grow small{display:block;color:var(--muted);font-size:13px}
 .amt{font:700 15px var(--display);font-variant-numeric:tabular-nums;white-space:nowrap}
 .in{color:var(--green)}.out{color:var(--dene)}.due{color:var(--lene)}
-.mini{width:34px;height:34px;border-radius:10px;border:1px solid var(--line);display:grid;place-items:center;flex:none;background:#fff;font-weight:700}
+.mini{width:42px;height:42px;border-radius:10px;border:1px solid var(--line);display:grid;place-items:center;flex:none;background:#fff;font-weight:700}
 .mini svg{width:17px;height:17px}
-.check{width:26px;height:26px;border-radius:8px;border:2px solid var(--green);display:grid;place-items:center;flex:none;color:#fff}
+.check{position:relative;width:26px;height:26px;border-radius:8px;border:2px solid var(--green);display:grid;place-items:center;flex:none;color:#fff}
 .check.on{background:var(--green)}
+.check::after{content:"";position:absolute;inset:-10px}
 .avatar{width:38px;height:38px;border-radius:50%;background:var(--mint);color:var(--green);font:800 16px var(--display);display:grid;place-items:center;flex:none}
 .pill{display:inline-block;border-radius:99px;font-size:12px;font-weight:700;padding:1px 8px;background:var(--dene-bg);color:var(--dene)}
 .empty{color:var(--muted);font-size:14px;padding:8px 0}
@@ -98,7 +101,6 @@ input,select,textarea{border:1px solid var(--line);border-radius:12px;padding:10
 .advice{white-space:pre-wrap;margin-top:8px}
 
 .welcome{text-align:center}
-.welcome img{width:128px;height:128px}
 .welcome p{color:var(--muted);margin:4px 0 12px}
 .chips{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
 .chips button{border:1px solid var(--line);background:#fff;border-radius:99px;padding:7px 12px;font-size:14px;font-weight:500}
@@ -115,6 +117,7 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
 .saved{border:1px solid #b9ddc0;background:var(--mint);border-radius:12px;padding:8px 11px;margin-bottom:6px;font-size:14px;font-weight:600}
 .saved.undone{opacity:.5;text-decoration:line-through}
 .saved.err{background:var(--dene-bg);border-color:#f2c3bf}
+.undo{align-self:flex-start;color:var(--green);font-weight:700;font-size:13px;text-decoration:underline;padding:8px 2px;margin:-4px 0 0;display:block}
 .suggest{display:flex;gap:6px;overflow-x:auto;padding:0 12px 8px;flex:none;scrollbar-width:none}
 .suggest button{white-space:nowrap;border:1px solid var(--line);background:#fff;border-radius:99px;padding:6px 11px;font-size:13px}
 .composer{border-top:1px solid var(--line);background:#fff;padding:8px 10px;flex:none}
@@ -164,7 +167,7 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
     <div class="composer">
       <form id="composer">
         <button type="button" class="iconbtn" data-act="scan" aria-label="Register ki photo parhein" id="cam"></button>
-        <textarea id="say" rows="1" placeholder="Jaise: Ali ko 500 udhaar" aria-label="Apni baat likhein"></textarea>
+        <textarea id="say" rows="1" placeholder="Ali ko 500 udhaar" aria-label="Apni baat likhein"></textarea>
         <button type="button" class="iconbtn mic" id="mic" aria-label="Bol kar likhein" hidden></button>
         <button type="submit" class="iconbtn send" id="send" aria-label="Bhejein"></button>
       </form>
@@ -207,7 +210,17 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
   const stamp = () => (lastStamp = Math.max(Date.now(), lastStamp + 1));
   const round = n => Math.round((Number(n) || 0) * 100) / 100;
   const money = n => (n < 0 ? '-' : '') + 'Rs ' + Math.abs(round(n)).toLocaleString('en-US');
-  const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+  const isDate = s => {
+    const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return !!m && ymd(new Date(+m[1], m[2] - 1, +m[3])) === m[0];
+  };
+  /* units that can be converted into each other; anything else must match exactly */
+  const UNIT_SIZE = { kg: ['weight', 1000], gram: ['weight', 1], darjan: ['count', 12], piece: ['count', 1] };
+  function convert(qty, from, to) {
+    if (!from || !to || from === to) return qty;
+    const a = UNIT_SIZE[from], b = UNIT_SIZE[to];
+    return a && b && a[0] === b[0] ? Math.round(qty * a[1] / b[1] * 10000) / 10000 : null;
+  }
 
   const HONOR = new Set(['bhai', 'bhaijan', 'sahab', 'saab', 'sahib', 'sb', 'ji', 'jee', 'baji', 'uncle', 'aunty']);
   function keyOf(s) {
@@ -251,13 +264,23 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
       finally { this.journal = outer; if (outer) outer.push(...j); }
     }
     undo(journal) {
+      /* stock of entries made here and deleted since was already returned by deleteEntry */
+      const returned = [];
+      for (const { c, id, prev } of journal) {
+        if (c !== 'entries' || prev) continue;
+        const e = this.s.entries.find(r => r.id === id);
+        if (e && e.del) returned.push(...(e.stk || []).map(x => Object.assign({}, x)));
+      }
       for (let i = journal.length - 1; i >= 0; i--) {
         const { c, id, prev, next } = journal[i];
         const cur = this.s[c].find(r => r.id === id);
         if (!cur) continue;
         if (c === 'products' && prev) {
           /* take back only this change, so later stock movements survive */
-          const back = Object.assign({}, cur, { qty: Math.max(0, round(cur.qty - (next.qty - prev.qty))), del: prev.del });
+          let change = round(next.qty - prev.qty);
+          const at = returned.findIndex(x => x.pid === id && x.delta === change);
+          if (at >= 0) { returned.splice(at, 1); change = 0; }
+          const back = Object.assign({}, cur, { qty: Math.max(0, round(cur.qty - change)), del: prev.del });
           if (next.price !== prev.price) back.price = prev.price;
           if (next.min !== prev.min) back.min = prev.min;
           this.put(c, back);
@@ -293,12 +316,13 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
         const lines = Array.isArray(f.lines) && f.lines.length ? f.lines
           : (f.item && Number(f.qty) > 0 ? [{ name: f.item, qty: f.qty, unit: f.unit }] : []);
         const dir = (f.type === 'sale' || f.type === 'udhaar') ? -1 : (f.type === 'kharid' || f.type === 'udhaar_liya') ? 1 : 0;
-        const stk = [];
+        const stk = [], skipped = [];
         if (dir) for (const l of lines) {
           const q = Number(l.qty);
           if (!(q > 0) || !l.name) continue;
           const p = this.findProduct(l.name);
           if (!p && dir < 0) continue;
+          if (p && p.qty && convert(q, l.unit, p.unit) === null) { skipped.push(p.name); continue; }
           const before = p ? p.qty : 0;
           const after = this.stock({ name: l.name, action: dir > 0 ? 'add' : 'remove', qty: q, unit: l.unit });
           stk.push({ pid: after.id, delta: round(after.qty - before) });
@@ -306,7 +330,7 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
         return this.put('entries', {
           id: uid(), d: isDate(f.date) ? f.date : ymd(), t: Date.now(), type: f.type, amount, party,
           item: f.item ? title(f.item) : '', qty: Number(f.qty) > 0 ? Number(f.qty) : 0, unit: f.unit || '',
-          note: String(f.note || '').slice(0, 200), lines: lines.map(l => ({ name: title(l.name), qty: Number(l.qty) || 0, unit: l.unit || '', rate: Number(l.rate) || 0 })), stk,
+          note: String(f.note || '').slice(0, 200), lines: lines.map(l => ({ name: title(l.name), qty: Number(l.qty) || 0, unit: l.unit || '', rate: Number(l.rate) || 0 })), stk, ...(skipped.length ? { skipped } : {}),
         });
       }).result;
     }
@@ -323,17 +347,25 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
       }).journal;
     }
 
-    stock({ name, action, qty, unit, min, price }) {
+    stock({ name, action, qty, unit, min, price, reunit }) {
       const nm = title(name);
       if (!nm) throw new Error('Cheez ka naam batayein');
       return this.batch(() => {
         const ex = this.findProduct(nm);
         const base = ex || { id: uid(), name: nm, qty: 0, unit: unit || '', min: 0, price: 0 };
         const next = Object.assign({}, base);
-        const q = Math.max(0, Number(qty) || 0);
-        if (unit) next.unit = unit;
+        let q = Math.max(0, Number(qty) || 0);
+        const counts = action === 'add' || action === 'remove' || action === 'set';
+        let perUnit = 1;
+        if (unit && unit !== base.unit && (reunit || !base.unit || action === 'none')) next.unit = unit;
+        else if (unit && unit !== base.unit && (counts || action === 'price')) {
+          const c = convert(1, unit, base.unit);
+          if (c !== null) { q = round(q * c); perUnit = c; }
+          else if (!base.qty && action !== 'remove') next.unit = unit;
+          else throw new Error(`${base.name} ka stock ${base.unit} mein hai, ${unit} se hisaab nahi lagta. ${base.unit} mein likhein.`);
+        }
         if (min != null && min !== '') next.min = Math.max(0, Number(min) || 0);
-        if (price != null && price !== '') next.price = Math.max(0, Number(price) || 0);
+        if (price != null && price !== '') next.price = round(Math.max(0, Number(price) || 0) / perUnit);
         if (action === 'add') next.qty = round(base.qty + q);
         else if (action === 'remove') next.qty = Math.max(0, round(base.qty - q));
         else if (action === 'set') next.qty = q;
@@ -448,10 +480,12 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
   const FIXED = { dedh: 1.5, derh: 1.5, dhai: 2.5, dhaai: 2.5, adhai: 2.5, aadha: 0.5, adha: 0.5, aadhi: 0.5, adhi: 0.5 };
   const MODS = { sawa: 0.25, sadhe: 0.5, saadhe: 0.5, saade: 0.5, saray: 0.5, sare: 0.5, paune: -0.25, pone: -0.25 };
 
+  /* 1,500 and 1,00,000 are one number */
+  const ungroup = s => s.replace(/\b\d{1,3}(?:,\d{2,3})*,\d{3}\b/g, m => m.replace(/,/g, ''));
+
   function normalize(s) {
-    let t = ' ' + String(s).toLowerCase() + ' ';
+    let t = ' ' + ungroup(String(s).toLowerCase()) + ' ';
     t = t.replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[०-९]/g, d => '०१२३४५६७८९'.indexOf(d));
-    t = t.replace(/(\d),(?=\d{2,3}\b)/g, '$1');
     t = t.replace(/\/-/g, ' ').replace(/₨|\bpkr\b|\brs\.?(?=\s|\d)/g, ' rupay ');
     t = t.replace(/(\d+(?:\.\d+)?)\s*k\b/g, (m, n) => String(Number(n) * 1000));
     t = t.replace(/(\d)(?=(kg|kilo|gram|g|ltr|litre|liter|pkt|packet|pcs|so|sau|hazar|hazaar|lakh|rupay|rupees|ka|ki|ke)\b)/g, '$1 ');
@@ -471,6 +505,11 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
       [/ (gyi|gayi|gai) /g, ' gayi '],
       [/ (k|kay) /g, ' ke '],
       [/ nay /g, ' ne '],
+      [/ (sy|say) /g, ' se '],
+      [/ aj /g, ' aaj '],
+      [/ (hoi|huwi|huva|hova) /g, ' hui '],
+      [/ (nahin|nhi|nahii|nahe|nae) /g, ' nahi '],
+      [/ (lotaye|lotaya|lautaye|lautaya|lautae|lota diye|lauta diye) /g, ' wapas diya '],
     ];
     for (const [re, to] of R) { t = t.replace(re, to); t = t.replace(re, to); }
     return t.trim();
@@ -485,6 +524,7 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
       while (j < tok.length) {
         const w = tok[j], next = tok[j + 1];
         if (isNum(w)) { if (cur !== null) break; cur = Number(w); }
+        else if ((w === 'pao' || w === 'paao') && (next === 'kg' || next === 'kilo')) { if (cur !== null) break; cur = 0.25; }
         else if (w in FIXED) { if (cur !== null) break; cur = FIXED[w]; }
         else if (w in MODS && (next in WORDNUM || next in MULT || isNum(next || ''))) { mod = MODS[w]; }
         else if (w in WORDNUM) {
@@ -510,7 +550,7 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
   }
 
   const set = s => new Set(s.split(' '));
-  const STOP = set('aaj kal parson parso abhi phir hai hain ho hoga hogaya hogayi gaya gayi gaye tha thi thay the ka ki ke ko ne se mein par pe bhi wala wali walay rupay hua hui huay huye kar karo karna karni karne kardo karen karein kia kiya kiye do de dedo likh likho likhna likhdo add stock maal dukaan shop mera meri mere hamara hamari yar yaar please plz zara sir kuch thora thoda bilkul sara saara naya nayi order list mangwana mangwani mangwane mangwao mangao mangana mangani mangwa mangwado mangwalo mangwaya lana lani lane lao lekar leke aana aaya aayi aaye aya ayi aye khatam kam reh raha rahi rahe bacha bachi becha bechi beche bechay bech bika biki bike bikri sale sold udhaar diya liya kharcha kharch khareeda khareedi khareede kharida kharidi kharide khareed kharid payment adaigi ada wasool wasooli wapas jama total mila mile mili mil paisay paise amount hisaab khata khate baqaya balance karwaya karwaye karaya karaye karwa naqad cash rakh rakha rakho daalo dalo chahiye chahye bata batao wastay mene maine hum humne mujhe isko usko ye yeh wo woh is us nai rate price qeemat keemat daam uthaya bheja bheje chukaya chukaye transfer paid pay recover barha badha dena dene lena lene hone wali pad gaya supplier suppliers grahak customer sab kis kaun kon kitna kitni kitne kya kul report batao dikhao');
+  const STOP = set('aaj kal parson parso abhi phir hai hain ho hoga hogaya hogayi gaya gayi gaye tha thi thay the ka ki ke ko ne se mein par pe bhi wala wali walay rupay hua hui huay huye kar karo karna karni karne kardo karen karein kia kiya kiye do de dedo likh likho likhna likhdo add stock maal dukaan shop mera meri mere hamara hamari yar yaar please plz zara sir kuch thora thoda bilkul sara saara le naya nayi order list mangwana mangwani mangwane mangwao mangao mangana mangani mangwa mangwado mangwalo mangwaya lana lani lane lao lekar leke aana aaya aayi aaye aya ayi aye khatam kam reh raha rahi rahe bacha bachi becha bechi beche bechay bech bika biki bike bikri sale sold udhaar diya liya kharcha kharch khareeda khareedi khareede kharida kharidi kharide khareed kharid payment adaigi ada wasool wasooli wapas jama total mila mile mili mil paisay paise amount hisaab khata khate baqaya balance karwaya karwaye karaya karaye karwa naqad cash rakh rakha rakho daalo dalo chahiye chahye bata batao wastay mene maine hum humne mujhe isko usko ye yeh wo woh is us nai rate price qeemat keemat daam uthaya bheja bheje chukaya chukaye transfer paid pay recover barha badha dena dene lena lene hone wali pad gaya supplier suppliers grahak customer sab kis kaun kon kitna kitni kitne kya kul report batao dikhao');
   const SELF = set('mein maine mene hum humne apne');
   const nameTok = w => w && !STOP.has(w) && !SELF.has(w) && !(w in UNITS) && !/^\d/.test(w) && w !== 'aur' && w !== 'or';
 
@@ -605,7 +645,18 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
       return [{ op: 'todo', text: text || raw.trim(), due: has(/ kal /) ? addDays(today, 1) : has(/ (parson|parso) /) ? addDays(today, 2) : '' }];
     }
 
+    /* never write down what did not happen: "nahi", a delete request, a promise or a request */
+    if (has(/ (nahi|mat|delete|mitao|mita|hatao|hata|cancel|galti) /)) return [];
+    if (ex.amount !== null && (has(/ (dunga|doonga|dungi|dega|degi|denge|dengay|lunga|lungi|lega|legi|lenge|manga|maanga|mang|maang|mangta|mangti) /) || has(/ (dena|dene|lena|lene) (hai|hain) /))) return [];
+
+    /* "Ali ne sab paise de diye" */
+    if (ex.amount === null && has(/ (sab|sara|saara|poora|pura|poore|pure) /) && has(/ ne /) && has(/ (diya|wapas|jama|ada|chukaya|chukaye) /)) {
+      const party = known || nameBefore(tok, ['ne']);
+      return party ? [{ op: 'settle', party, date: past }] : [];
+    }
+
     /* stock finished or running low */
+    if (has(/ khatam (hone|ho raha|ho rahi|ho rahe) /)) return items().map(name => ({ op: 'stock', action: 'low', name }));
     if (has(/ khatam /) && !has(/ (udhaar|hisaab|khata) /)) return items().map(name => ({ op: 'stock', action: 'finished', name }));
     if (has(/ kam (hai|hain|reh|ho|par|pad|hone|bacha|bachi) /) && ex.amount === null) return items().map(name => ({ op: 'stock', action: 'low', name }));
 
@@ -631,13 +682,22 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
     }
 
     /* money coming back from a customer */
-    if (ex.amount !== null && !has(/ udhaar (liya|manga|maanga) /)) {
+    if (ex.amount !== null && (!has(/ udhaar liya /) || has(/ (wapas|wasool|wasooli|jama) /))) {
+      /* "Ali ko 500 wapas" means money went out: ask, don't record it as received */
+      if (has(/ wapas /) && has(/ ko /) && !has(/ (ne|se) /)) return [];
       let party = '';
       const byNe = nameBefore(tok, ['ne']);
       if (byNe && !has(/ ko /) && has(/ (diya|wapas|jama|ada|bheje|bheja|chukaya|chukaye|transfer|paid|pay) /)) party = byNe;
       if (!party && has(/ se /) && has(/ (wasool|wasooli|mile|mila|mil|liya|aaye|aaya|recover) /) && !has(/ (maal|khareeda|kharida|khareedi) /)) party = nameBefore(tok, ['se']);
       if (!party && has(/ (wasool|wasooli|wapas) /)) party = known || nameBefore(tok, ['se', 'ne', 'ka', 'ki']) || tok.filter(nameTok).slice(0, 2).join(' ');
+      if (!party && has(/ jama /)) party = known || nameBefore(tok, ['ne', 'ke', 'ka', 'se']);
       if (party) return entry('wasooli', { party: known || party });
+    }
+
+    /* "Ali ke 500 baqi hain, likh lo" */
+    if (ex.amount !== null && has(/ (baqi|baqaya) /) && has(/ (likh|likho|likhlo|likhdo) /)) {
+      const party = known || nameBefore(tok, ['ke', 'ka', 'ki', 'pe', 'par']);
+      return party ? entry('udhaar', { party }) : [];
     }
 
     /* credit given */
@@ -654,7 +714,7 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
     /* paying a supplier, or a plain "X ko 500 diye" */
     if (ex.amount !== null && has(/ ko /) && has(/ (diya|ada|bheja|bheje|payment|adaigi) /)) {
       const party = known || nameBefore(tok, ['ko']);
-      if (party) {
+      if (party && (known || !/^(bijli|gas|internet|mazdoor|mazdur|mulazim|naukar|chowkidar)( |$)/.test(party))) {
         const sup = has(/ (payment|adaigi|ada|supplier) /) || (ctx.parties || []).some(p => p.kind === 'supplier' && keyOf(p.name) === keyOf(party));
         return entry(sup ? 'adaigi' : 'udhaar', { party });
       }
@@ -663,9 +723,9 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
     const sold = has(/ (sale|bikri|bika|biki|bike|becha|bechi|beche|bechay|bech|sold) /);
 
     /* expenses */
-    const exp = s.match(/ (kharcha|kharch|bill|kiraya|kiraye|rent|tankhwah|tankha|tankhwa|salary|petrol|diesel|transport|rickshaw|mazdoori|mazdori|safai|bijli|gas|internet|chai (?:pani|pe|par|wale|ka)) /);
+    const exp = s.match(/ (kharcha|kharch|bill|kiraya|kiraye|rent|tankhwah|tankha|tankhwa|salary|petrol|diesel|transport|rickshaw|mazdoor|mazdur|mulazim|naukar|chowkidar|mazdoori|mazdori|safai|bijli|gas|internet|chai (?:pani|pe|par|wale|ka)) /);
     if (exp && ex.amount !== null && !sold) {
-      const note = tok.filter(w => !/^\d/.test(w) && !set('aaj kal ka ki ke ko ne pe par mein hai tha rupay diya liya hua kiya wastay').has(w)).join(' ');
+      const note = tok.filter(w => !/^\d/.test(w) && !set('aaj kal ka ki ke ko ne pe par mein hai tha rupay diya liya hua kiya wastay de bhar kar wale wala lagaye lagaya lagay').has(w)).join(' ');
       return entry('kharcha', { note: title(note) });
     }
 
@@ -700,7 +760,7 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
   }
 
   function parse(text, ctx = {}) {
-    const clean = String(text || '').replace(/(\d),(?=\d{3}\b)/g, '$1');
+    const clean = ungroup(String(text || ''));
     const segs = clean.split(/(?:[\n;۔।]+|\.(?!\d))/).map(x => x.trim()).filter(Boolean);
     const actions = [], unknown = [];
     for (const seg of segs) {
@@ -715,6 +775,14 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
           const ex = extract(tok);
           const who = nameBefore(tok, ['ko', 'ne', 'ka', 'se']);
           if (who && ex.amount !== null && ex.nums.length === 1) each[i] = [{ op: 'entry', type: prev.type, amount: ex.amount, party: who, date: prev.date }];
+        }
+        for (let i = each.length - 2; i >= 0; i--) {
+          const next = each[i + 1][0];
+          if (each[i].length || !next || next.op !== 'entry' || next.type !== 'udhaar') continue;
+          const tok = numerize(normalize(parts[i]).split(' ').filter(Boolean));
+          const ex = extract(tok);
+          const who = nameBefore(tok, ['ko']);
+          if (who && ex.amount !== null && ex.nums.length === 1 && !tok.some(w => w === 'nahi')) each[i] = [{ op: 'entry', type: 'udhaar', amount: ex.amount, party: who, date: next.date }];
         }
         if (each.every(a => a.length)) res = each.flat();
       }
@@ -776,11 +844,19 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
       if (e.d !== (ctx.today || ymd())) text += ` [${e.d}]`;
       const t = TYPES[e.type];
       if (t.cust || t.sup) text += '\n' + balanceLine(store, e.party);
+      if (e.skipped) text += `\n${e.skipped.join(', ')} ka stock nahi badla (unit alag hai). Maal mein khud theek karein.`;
       return { text };
+    }
+    if (a.op === 'settle') {
+      const c = balances(store.s.entries).cust.find(x => x.key === keyOf(a.party));
+      if (!c || !(c.bal > 0)) throw new Error(`${title(a.party)} ka koi udhaar baqi nahi.`);
+      return applyAction(store, { op: 'entry', type: 'wasooli', amount: c.bal, party: c.name, date: a.date }, ctx);
     }
     if (a.op === 'sold') {
       const p = store.findProduct(a.name);
-      if (p && p.price > 0) return applyAction(store, { op: 'entry', type: 'sale', amount: round(p.price * a.qty), item: p.name, qty: a.qty, unit: a.unit || p.unit, date: a.date }, ctx);
+      const inStockUnit = p ? convert(a.qty, a.unit, p.unit) : a.qty;
+      if (p && inStockUnit === null) throw new Error(`${p.name} ${p.unit} mein bikti hai. ${p.unit} mein likhein, ya raqam ke saath likhein.`);
+      if (p && p.price > 0) return applyAction(store, { op: 'entry', type: 'sale', amount: round(p.price * inStockUnit), item: p.name, qty: a.qty, unit: a.unit || p.unit, date: a.date }, ctx);
       const x = store.stock({ name: a.name, action: 'remove', qty: a.qty, unit: a.unit });
       return { text: `Stock se ${qtyText(a.qty, a.unit)} ${x.name} kam kiya. Baqi: ${x.qty} ${x.unit}\nSale ki raqam bhi likhni ho to batayein.`.trim() };
     }
@@ -840,7 +916,36 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
     return changed;
   }
 
-  return { TYPES, COLLS, Store, emptyState, totals, balances, lowStock, topItems, reportText, parse, normalize, numerize, run, applyAction, answer, balanceLine, docKey, docBody, absorb, ymd, addDays, money, round, keyOf, itemKey, title, uid, stamp };
+  /* merge another copy of the data (another tab) into this one, newest record wins */
+  function merge(state, other) {
+    let changed = false;
+    for (const c of COLLS) if (absorb(state, c, { items: other[c] })) changed = true;
+    if (absorb(state, 'settings', other.settings)) changed = true;
+    return changed;
+  }
+
+  /* bring back a backup without ever replacing newer live data */
+  const text = v => typeof v === 'string' && v.trim() !== '';
+  const VALID = {
+    entries: r => !!TYPES[r.type] && isDate(r.d) && Number.isFinite(r.amount) && r.amount > 0 && (r.party == null || typeof r.party === 'string'),
+    products: r => text(r.name) && Number.isFinite(r.qty),
+    orders: r => text(r.name),
+    todos: r => text(r.text),
+    parties: r => text(r.name),
+  };
+  function restore(store, data) {
+    let added = 0, bad = 0;
+    for (const c of COLLS) for (const r of Array.isArray(data[c]) ? data[c] : []) {
+      if (r && r.del) continue;
+      if (!r || typeof r.id !== 'string' || !VALID[c](r)) { bad++; continue; }
+      const cur = store.s[c].find(x => x.id === r.id);
+      if (cur && !cur.del && (cur.m || 0) >= (r.m || 0)) continue;
+      store.put(c, r); added++;
+    }
+    return { added, bad };
+  }
+
+  return { convert, merge, restore, isDate, TYPES, COLLS, Store, emptyState, totals, balances, lowStock, topItems, reportText, parse, normalize, numerize, run, applyAction, answer, balanceLine, docKey, docBody, absorb, ymd, addDays, money, round, keyOf, itemKey, title, uid, stamp };
 });
 </script>
 <script>
@@ -858,6 +963,8 @@ Kaam:
 Entry types: sale = naqad bikri; udhaar = grahak ko udhaar; wasooli = grahak ne paise wapas diye; kharcha = dukaan ka kharcha; kharid = naqad maal khareeda; udhaar_liya = supplier se udhaar maal; adaigi = supplier ko paise diye.
 Usool:
 - Raqam ya naam saaf na ho to save mat karo, chhota sa sawal poocho. Koi number apni taraf se mat banao.
+- Jo hua nahi usay save mat karo: "nahi diye", "kal dunga", "udhaar maang raha hai", ya mitane ki baat.
+- Miqdaar ki unit wohi likho jo dukandar ne boli (gram, kg, darjan, piece), khud badlo mat.
 - Naam aur cheezen hamesha Roman huroof mein likho. Pehle se mojood naam/cheez se match karo, naya mat banao agar wohi hai.
 - Jo kaam tool se nahi hua uske baare mein "ho gaya" mat kaho.
 - Mitana ya badalna ho to kaho ke entry ke saath wala delete ya "Wapas lo" button dabayein.
@@ -1009,17 +1116,37 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
   const real = new E.Store(E.emptyState(), (c, r) => { dirty.add(E.docKey(c, r)); persist(); refresh(); });
   const S = () => demo || real;
 
+  let saveFailed = false, damaged = false;
   function loadLocal() {
+    let raw = null;
+    try { raw = localStorage.getItem(LS); } catch (e) { return; /* no browser storage here */ }
+    if (!raw) return;
     try {
-      const o = JSON.parse(localStorage.getItem(LS) || 'null');
-      if (!o || !o.state) return;
+      const o = JSON.parse(raw);
+      if (!o || !o.state || !E.COLLS.every(c => Array.isArray(o.state[c] || []))) throw new Error('bad');
       cachedUid = o.uid || '';
       real.s = Object.assign(E.emptyState(), o.state);
-    } catch (e) { /* no browser storage here */ }
+    } catch (e) {
+      /* keep the unreadable copy so the next save cannot destroy it */
+      try { localStorage.setItem(LS + '-damaged-' + Date.now(), raw); damaged = true; } catch (x) { /* full */ }
+    }
   }
   function saveLocal() {
-    try { localStorage.setItem(LS, JSON.stringify({ uid: cloud.uid || cachedUid, state: real.s })); } catch (e) { /* storage full or blocked */ }
+    const uid = cloud.uid || cachedUid;
+    try {
+      /* another tab may have written since we loaded: keep its records too */
+      try {
+        const o = JSON.parse(localStorage.getItem(LS) || 'null');
+        if (o && o.state && (o.uid || '') === uid && E.merge(real.s, o.state)) refresh();
+      } catch (e) { /* unreadable copy: overwrite, loadLocal already kept it */ }
+      localStorage.setItem(LS, JSON.stringify({ uid, state: real.s }));
+      if (saveFailed) { saveFailed = false; paintStatus(); }
+    } catch (e) {
+      if (!saveFailed && !cloud.col) toast('Phone mein save nahi ho raha! Settings se Backup file le lein.');
+      saveFailed = true; paintStatus();
+    }
   }
+  const saveNow = () => { clearTimeout(saveTimer); saveLocal(); flush(); };
   function persist() {
     clearTimeout(saveTimer); saveTimer = setTimeout(saveLocal, 150);
     clearTimeout(flushTimer); flushTimer = setTimeout(flush, 900);
@@ -1076,7 +1203,10 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
         for (const d of snap.docs) { const body = d.data(); remote.set(d.id, body); if (E.absorb(real.s, d.id, JSON.parse(JSON.stringify(body)))) changed = true; }
         if (!snap.metadata.fromCache) {
           clearTimeout(slow);
-          if (!cloud.ready) { cloud.ready = true; markMissing(remote); setStatus('cloud'); clearTimeout(flushTimer); flushTimer = setTimeout(flush, 300); }
+          const first = !cloud.ready;
+          cloud.ready = true; markMissing(remote);
+          if (first) setStatus('cloud');
+          if (first || (dirty.size && !cloud.busy)) { clearTimeout(flushTimer); flushTimer = setTimeout(flush, 300); }
         }
         if (changed) { saveLocal(); refresh(); }
       }, () => { clearTimeout(slow); setStatus('local'); });
@@ -1131,11 +1261,12 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
 
   async function download(filename, data) {
     if (downloads) {
-      try { await downloads.save({ filename, data }); }
+      try { await downloads.save({ filename, data }); return true; }
       catch (e) { if (e.code !== 'declined') toast('File save nahi hui. Dobara try karein.'); }
     } else if (!window.claude) {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([data])); a.download = filename; a.click();
+      return true;
     } else toast('Yahan file download nahi hoti. Claude ko browser mein kholein.');
   }
   async function copy(text) {
@@ -1144,7 +1275,9 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
   }
   const waLink = (text, phone) => {
     let n = String(phone || '').replace(/\D/g, '');
-    if (n.startsWith('0')) n = '92' + n.slice(1);
+    if (n.startsWith('00')) n = n.slice(2);
+    else if (n.startsWith('0')) n = '92' + n.slice(1);
+    else if (n.length === 10 && n.startsWith('3')) n = '92' + n;
     return 'https://wa.me/' + n + '?text=' + encodeURIComponent(text);
   };
   const waButton = (text, phone, label) => `<a class="btn ghost" href="${esc(waLink(text, phone))}" target="_blank" rel="noopener">${esc(label)}</a>`;
@@ -1163,6 +1296,14 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
   const sheetHead = t => `<div class="head"><h2>${esc(t)}</h2><button class="iconbtn" data-act="close" aria-label="Band karein">${icon('x')}</button></div>`;
   const partyOptions = () => `<datalist id="dl-party">${S().list('parties').map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>`;
   const itemOptions = () => `<datalist id="dl-item">${S().list('products').map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>`;
+
+  /* ---------- backup reminder ---------- */
+  const BK = LS + '-last-backup';
+  function needsBackup() {
+    if (demo || cloud.col || S().list('entries').length < 10) return false;
+    try { return Date.now() - Number(localStorage.getItem(BK) || 0) > 7 * 864e5; } catch (e) { return false; }
+  }
+  const backedUp = () => { try { localStorage.setItem(BK, String(Date.now())); } catch (e) { /* blocked */ } };
 
   /* ---------- views ---------- */
   const ui = { tab: 'home', khata: 'cust', maal: 'stock', rep: 'day', day: E.ymd(), month: E.ymd().slice(0, 7), q: '', advice: '' };
@@ -1184,7 +1325,7 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
     const quick = [['bill', 'bill', 'Naya bill'], ['udhaar', 'up', 'Udhaar diya'], ['wasooli', 'down', 'Wasooli'], ['sale', 'cash', 'Sale'], ['kharcha', 'wallet', 'Kharcha'], ['scan', 'cam', 'Register photo']]
       .map(([a, i, l]) => `<button ${a === 'bill' || a === 'scan' ? `data-act="${a}"` : `data-act="entry" data-type="${a}"`}>${icon(i)}${l}</button>`).join('');
     return `
-      ${fresh ? `<section class="card welcome"><img src="logo.png" alt="Karobar AI, Smart Business. Simplified."><h2>Assalam o alaikum</h2><p>Dukaan ki baat Roman Urdu mein likhein ya bolein. Hisaab main rakhunga.</p>
+      ${fresh ? `<section class="card welcome"><h2>Assalam o alaikum</h2><p>Dukaan ki baat Roman Urdu mein likhein ya bolein. Hisaab main rakhunga.</p>
         <div class="chips">${['Ali ko 500 udhaar diya', 'Aaj ki sale 12000', 'Cheeni khatam ho gayi'].map(x => `<button data-act="say" data-text="${esc(x)}">${esc(x)}</button>`).join('')}</div>
         <div class="row" style="margin-top:12px"><button class="btn ghost" data-act="demo">Demo dukaan dekhein</button><button class="btn ghost" data-act="settings">Dukaan ka naam likhein</button></div></section>` : ''}
       <section class="hero"><div class="awning"></div>
@@ -1194,6 +1335,7 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
         <dl><div><dt>Naqad sale</dt><dd>${money(t.sale)}</dd></div><div><dt>Wasooli</dt><dd>${money(t.wasooli)}</dd></div><div><dt>Udhaar diya</dt><dd>${money(t.udhaar)}</dd></div><div><dt>Kharcha aur adaigi</dt><dd>${money(t.cashOut)}</dd></div></dl>
       </section>
       <div class="quick">${quick}</div>
+      ${needsBackup() ? '<section class="card"><div class="head"><h3>Khata sirf is phone mein hai</h3><button class="btn small" data-act="backup">Backup lein</button></div><p class="empty">Hafte mein ek baar file save kar lein taake data gum na ho.</p></section>' : ''}
       <div class="duo">
         <button class="l" data-act="go-khata" data-v="cust"><span>Lene hain</span><span class="num">${money(b.lene)}</span></button>
         <button class="d" data-act="go-khata" data-v="sup"><span>Dene hain</span><span class="num">${money(b.dene)}</span></button>
@@ -1301,6 +1443,13 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
   }
 
   /* ---------- forms ---------- */
+  function number(text, label) {
+    const t = String(text).replace(/,/g, '').trim();
+    if (t === '') return '';
+    const n = Number(t);
+    if (!Number.isFinite(n) || n < 0) throw new Error(`${label} mein sirf number likhein.`);
+    return n;
+  }
   function entrySheet(type, party) {
     const t = E.TYPES[type];
     const needsParty = t.cust || t.sup, goods = ['sale', 'udhaar', 'kharid', 'udhaar_liya'].includes(type);
@@ -1407,7 +1556,7 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
       const body = [m.content, ...answers].filter(Boolean).join('\n');
       return `<div class="msg bot"><img src="bot.png" alt=""><div style="min-width:0">${saved.map(l => `<div class="saved ${l.err ? 'err' : ''} ${m.undone && !l.err ? 'undone' : ''}" style="white-space:pre-wrap">${esc(l.text)}</div>`).join('')}
         ${body || m.pending ? `<div class="bubble">${esc(body || 'Soch raha hoon...')}</div>` : ''}
-        ${m.journals && m.journals.some(j => j.length) && !m.pending ? (m.undone ? '<small class="empty">Wapas le liya</small>' : `<button class="btn small ghost" style="margin-top:6px" data-act="undo" data-i="${i - 1}">Wapas lo</button>`) : ''}</div></div>`;
+        ${m.journals && m.journals.some(j => j.length) && !m.pending ? (m.undone ? '<small class="empty">Wapas le liya</small>' : `<button class="undo" data-act="undo" data-i="${i - 1}">Wapas lo</button>`) : ''}</div></div>`;
     }).join('');
     box.scrollTop = box.scrollHeight;
     $('#send').innerHTML = busy ? icon('x') : icon('send');
@@ -1420,7 +1569,7 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
       const r = E.run(s, actions, { today: E.ymd() });
       msg.saved = r.lines; msg.journals = [r.journal];
     }
-    if (unknown.length) msg.content = [msg.content, `Ye samajh nahi aaya: "${unknown.join('; ')}"\nAise likhein: "Ali ko 500 udhaar", "Ali ne 200 wapas diye", "sale 3000", "bijli bill 2500", "cheeni khatam".`].filter(Boolean).join('\n');
+    if (unknown.length) msg.content = [msg.content, `Ye samajh nahi aaya: "${unknown.join('; ')}"\nAise likhein: "Ali ko 500 udhaar", "Ali ne 200 wapas diye", "sale 3000", "bijli bill 2500", "cheeni khatam".\nJo hua nahi ("nahi diya", "kal dunga") wo save nahi hota.`].filter(Boolean).join('\n');
   }
   async function send(text) {
     text = String(text || '').trim();
@@ -1458,12 +1607,12 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
   /* ---------- painting ---------- */
   function paintStatus() {
     const el = $('#sync');
-    const s = demo ? 'demo' : cloud.status;
+    const s = demo ? 'demo' : saveFailed && cloud.status !== 'cloud' ? 'unsaved' : cloud.status;
     el.dataset.s = s;
-    el.lastElementChild.textContent = { loading: 'Khul raha hai', cloud: 'Mehfooz', saving: 'Save ho raha', local: 'Sirf is device mein', waiting: 'Internet ka intezar', readonly: 'Cloud save band', full: 'Jagah bhar gayi', demo: 'Demo' }[s];
+    el.lastElementChild.textContent = { loading: 'Khul raha hai', cloud: 'Mehfooz', saving: 'Save ho raha', local: 'Sirf is device mein', waiting: 'Internet ka intezar', readonly: 'Cloud save band', full: 'Jagah bhar gayi', unsaved: 'Save nahi hua!', demo: 'Demo' }[s];
   }
   function paintMode() {
-    $('#mode').textContent = (aiOn() ? 'AI on' : 'Built-in Roman Urdu engine') + (dictation || webSpeech ? '' : ' · Bolne ke liye keyboard ka mic dabayein');
+    $('#mode').textContent = (aiOn() ? 'AI on' : 'AI ke baghair: seedha Roman Urdu mein likhein') + (dictation || webSpeech ? '' : ' · Bolne ke liye keyboard ka mic dabayein');
   }
   function paintNav() {
     const tabs = [['home', 'home', 'Aaj'], ['khata', 'book', 'Khata'], ['chat', 'mic', 'Bolo'], ['maal', 'box', 'Maal'], ['report', 'chart', 'Report']];
@@ -1552,7 +1701,14 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
     else if (act === 'stk') { const p = s.get('products', id); if (p) s.stock({ name: p.name, action: Number(b.dataset.d) > 0 ? 'add' : 'remove', qty: 1 }); }
     else if (act === 'del-entry') toast('Entry mita di', s.deleteEntry(id));
     else if (act === 'todo-done') { const x = s.get('todos', id); if (x) withUndo(() => s.put('todos', Object.assign({}, x, { done: true })), 'Kaam mukammal'); }
-    else if (act === 'order-done') { const o = s.get('orders', id); if (o) withUndo(() => (o.qty ? s.stock({ name: o.name, action: 'add', qty: o.qty, unit: o.unit }) : s.put('orders', Object.assign({}, o, { done: true }))), o.qty ? `${o.name}: ${o.qty} ${o.unit} stock mein add` : `${o.name} aa gaya`); }
+    else if (act === 'order-done') {
+      const o = s.get('orders', id);
+      if (!o) return;
+      const p = s.findProduct(o.name);
+      const fits = !p || !p.qty || E.convert(o.qty, o.unit, p.unit) !== null;
+      withUndo(() => (o.qty && fits ? s.stock({ name: o.name, action: 'add', qty: o.qty, unit: o.unit }) : s.put('orders', Object.assign({}, o, { done: true }))),
+        !fits ? `${o.name} aa gaya. Stock ${p.unit} mein hai, khud add karein.` : o.qty ? `${o.name}: ${o.qty} ${o.unit} stock mein add` : `${o.name} aa gaya`);
+    }
     else if (act === 'order-del') withUndo(() => s.remove('orders', id), 'List se hata diya');
     else if (act === 'seg') { ui[b.dataset.k] = b.dataset.v; ui.q = ''; ui.advice = ''; render(); }
     else if (act === 'go-khata') { ui.khata = b.dataset.v; go('khata'); }
@@ -1561,7 +1717,7 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
     else if (act === 'copy') copy(b.dataset.text);
     else if (act === 'csv') { const [from, to] = range(); csv(s.list('entries').filter(e => e.d >= from && e.d <= to), `karobar-${from}.csv`); }
     else if (act === 'csv-all') csv(s.list('entries'), 'karobar-entries.csv');
-    else if (act === 'backup') download(`karobar-backup-${E.ymd()}.json`, JSON.stringify({ app: 'karobar-ai', v: 1, state: s.s }));
+    else if (act === 'backup') download(`karobar-backup-${E.ymd()}.json`, JSON.stringify({ app: 'karobar-ai', v: 1, state: s.s })).then(ok => { if (ok && !demo) { backedUp(); refresh(); } });
     else if (act === 'restore') { if (demo) toast('Pehle demo band karein.'); else $('#restore').click(); }
     else if (act === 'wipe') openSheet(`${sheetHead('Sara data mitayein?')}<p>${demo ? 'Demo data band ho jayega.' : 'Tamam entries, stock, order aur kaam mit jayenge. Pehle backup file le lein.'}</p><div class="row"><button class="btn warn" data-act="wipe-yes">Haan, mitayein</button><button class="btn ghost" data-act="close">Nahi</button></div>`);
     else if (act === 'wipe-yes') { if (demo) return stopDemo(); closeSheet(); for (const c of E.COLLS) for (const r of real.list(c)) real.remove(c, r.id); msgs = []; renderChat(); toast('Data mita diya'); }
@@ -1589,13 +1745,15 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
         $('#order-in').value = '';
         s.order(m ? { name: m[3], qty: Number(m[1]), unit: (m[2] || '').toLowerCase().replace('kilo', 'kg') } : { name: t });
       } else if (f.id === 'f-entry') {
-        const amount = Number(v('e-amt').replace(/,/g, ''));
-        const { journal } = s.batch(() => s.addEntry({ type: f.dataset.type, amount, party: v('e-party'), item: v('e-item'), qty: Number(v('e-qty')), unit: (s.findProduct(v('e-item')) || {}).unit, note: v('e-note'), date: v('e-date') }));
+        const amount = number(v('e-amt'), 'Raqam');
+        const qty = Number(number(v('e-qty'), 'Miqdaar'));
+        const { journal } = s.batch(() => s.addEntry({ type: f.dataset.type, amount, party: v('e-party'), item: v('e-item'), qty, unit: (s.findProduct(v('e-item')) || {}).unit, note: v('e-note'), date: v('e-date') }));
         closeSheet(); toast(`${E.TYPES[f.dataset.type].label}: ${money(amount)} save ho gaya`, journal);
       } else if (f.id === 'f-phone') { s.saveParty({ name: f.dataset.name, phone: v('phone') }); $('#phone').blur(); toast('Number save ho gaya'); partySheet(f.dataset.name); }
       else if (f.id === 'f-product') {
         const old = f.dataset.id ? s.get('products', f.dataset.id) : null;
-        s.stock({ name: v('p-name'), action: v('p-qty') === '' ? 'none' : 'set', qty: Number(v('p-qty')), unit: v('p-unit'), price: v('p-price') === '' ? 0 : v('p-price'), min: v('p-min') === '' ? 0 : v('p-min') });
+        const qty = number(v('p-qty'), 'Stock');
+        s.stock({ name: v('p-name'), action: qty === '' ? 'none' : 'set', qty, unit: v('p-unit'), price: number(v('p-price'), 'Rate') || 0, min: number(v('p-min'), 'Kam ki had') || 0, reunit: true });
         closeSheet(); toast(old ? 'Cheez update ho gayi' : 'Cheez add ho gayi');
       } else if (f.id === 'f-settings') { saveSettings({ shop: v('s-shop'), owner: v('s-owner'), aiOn: v('s-ai') === '1', lang: $('#s-lang').value }); langFailed = false; closeSheet(); toast('Settings save ho gayi'); }
     } catch (e) { toast(e.message); }
@@ -1619,18 +1777,34 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
       file.text().then(t => {
         const o = JSON.parse(t);
         if (!o || o.app !== 'karobar-ai' || !o.state) throw new Error('bad');
-        let n = 0;
-        for (const c of E.COLLS) for (const r of Array.isArray(o.state[c]) ? o.state[c] : []) {
-          const ok = r && typeof r.id === 'string' && !r.del && (c !== 'entries' || (E.TYPES[r.type] && /^\d{4}-\d{2}-\d{2}$/.test(r.d) && r.amount > 0));
-          if (ok) { real.put(c, r); n++; }
-        }
-        closeSheet(); toast(`Backup se ${n} records wapas aa gaye`);
+        const { added, bad } = E.restore(real, o.state);
+        const st = o.state.settings || {};
+        if (!real.s.settings.shop && typeof st.shop === 'string' && st.shop) saveSettings({ shop: st.shop, owner: String(st.owner || '') });
+        closeSheet(); toast(`Backup se ${added} records wapas aa gaye${bad ? `, ${bad} kharab thay` : ''}`);
       }).catch(() => toast('Ye Karobar AI ki backup file nahi hai.'));
     }
   });
   document.addEventListener('keydown', ev => {
     if (ev.key === 'Escape') closeSheet();
     if (ev.key === 'Enter' && !ev.shiftKey && ev.target.id === 'say') { ev.preventDefault(); if (!busy) $('#composer').requestSubmit(); }
+  });
+
+  let today = E.ymd();
+  function newDay() {
+    const now = E.ymd();
+    if (now === today) return;
+    if (ui.day === today) ui.day = now;
+    if (ui.month === today.slice(0, 7)) ui.month = now.slice(0, 7);
+    today = now; refresh();
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); else newDay(); });
+  window.addEventListener('pagehide', saveNow);
+  window.addEventListener('storage', e => {
+    if (e.key !== LS || !e.newValue) return;
+    try {
+      const o = JSON.parse(e.newValue);
+      if (o && o.state && (o.uid || '') === (cloud.uid || cachedUid) && E.merge(real.s, o.state)) refresh();
+    } catch (x) { /* ignore a half written copy */ }
   });
 
   /* ---------- start ---------- */
@@ -1640,7 +1814,10 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
   $('#mic').dataset.act = 'mic';
   $('#suggest').innerHTML = ['Aaj ki report', 'Kis kis ka udhaar hai?', 'Kya mangwana hai?', 'Is mahine ki report', 'Dukaan ke liye mashwara do'].map(x => `<button type="button" data-act="say" data-text="${esc(x)}">${esc(x)}</button>`).join('');
   loadLocal();
+  /* ask the browser not to throw the khata away when space runs low */
+  if (!window.claude && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   render();
+  if (damaged) toast('Purana data parha nahi gaya. Uski copy mehfooz rakhi hai, mitayein mat.');
   renderChat();
   initCloud();
   initCapabilities();

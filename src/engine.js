@@ -27,7 +27,17 @@
   const stamp = () => (lastStamp = Math.max(Date.now(), lastStamp + 1));
   const round = n => Math.round((Number(n) || 0) * 100) / 100;
   const money = n => (n < 0 ? '-' : '') + 'Rs ' + Math.abs(round(n)).toLocaleString('en-US');
-  const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+  const isDate = s => {
+    const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return !!m && ymd(new Date(+m[1], m[2] - 1, +m[3])) === m[0];
+  };
+  /* units that can be converted into each other; anything else must match exactly */
+  const UNIT_SIZE = { kg: ['weight', 1000], gram: ['weight', 1], darjan: ['count', 12], piece: ['count', 1] };
+  function convert(qty, from, to) {
+    if (!from || !to || from === to) return qty;
+    const a = UNIT_SIZE[from], b = UNIT_SIZE[to];
+    return a && b && a[0] === b[0] ? Math.round(qty * a[1] / b[1] * 10000) / 10000 : null;
+  }
 
   const HONOR = new Set(['bhai', 'bhaijan', 'sahab', 'saab', 'sahib', 'sb', 'ji', 'jee', 'baji', 'uncle', 'aunty']);
   function keyOf(s) {
@@ -71,13 +81,23 @@
       finally { this.journal = outer; if (outer) outer.push(...j); }
     }
     undo(journal) {
+      /* stock of entries made here and deleted since was already returned by deleteEntry */
+      const returned = [];
+      for (const { c, id, prev } of journal) {
+        if (c !== 'entries' || prev) continue;
+        const e = this.s.entries.find(r => r.id === id);
+        if (e && e.del) returned.push(...(e.stk || []).map(x => Object.assign({}, x)));
+      }
       for (let i = journal.length - 1; i >= 0; i--) {
         const { c, id, prev, next } = journal[i];
         const cur = this.s[c].find(r => r.id === id);
         if (!cur) continue;
         if (c === 'products' && prev) {
           /* take back only this change, so later stock movements survive */
-          const back = Object.assign({}, cur, { qty: Math.max(0, round(cur.qty - (next.qty - prev.qty))), del: prev.del });
+          let change = round(next.qty - prev.qty);
+          const at = returned.findIndex(x => x.pid === id && x.delta === change);
+          if (at >= 0) { returned.splice(at, 1); change = 0; }
+          const back = Object.assign({}, cur, { qty: Math.max(0, round(cur.qty - change)), del: prev.del });
           if (next.price !== prev.price) back.price = prev.price;
           if (next.min !== prev.min) back.min = prev.min;
           this.put(c, back);
@@ -113,12 +133,13 @@
         const lines = Array.isArray(f.lines) && f.lines.length ? f.lines
           : (f.item && Number(f.qty) > 0 ? [{ name: f.item, qty: f.qty, unit: f.unit }] : []);
         const dir = (f.type === 'sale' || f.type === 'udhaar') ? -1 : (f.type === 'kharid' || f.type === 'udhaar_liya') ? 1 : 0;
-        const stk = [];
+        const stk = [], skipped = [];
         if (dir) for (const l of lines) {
           const q = Number(l.qty);
           if (!(q > 0) || !l.name) continue;
           const p = this.findProduct(l.name);
           if (!p && dir < 0) continue;
+          if (p && p.qty && convert(q, l.unit, p.unit) === null) { skipped.push(p.name); continue; }
           const before = p ? p.qty : 0;
           const after = this.stock({ name: l.name, action: dir > 0 ? 'add' : 'remove', qty: q, unit: l.unit });
           stk.push({ pid: after.id, delta: round(after.qty - before) });
@@ -126,7 +147,7 @@
         return this.put('entries', {
           id: uid(), d: isDate(f.date) ? f.date : ymd(), t: Date.now(), type: f.type, amount, party,
           item: f.item ? title(f.item) : '', qty: Number(f.qty) > 0 ? Number(f.qty) : 0, unit: f.unit || '',
-          note: String(f.note || '').slice(0, 200), lines: lines.map(l => ({ name: title(l.name), qty: Number(l.qty) || 0, unit: l.unit || '', rate: Number(l.rate) || 0 })), stk,
+          note: String(f.note || '').slice(0, 200), lines: lines.map(l => ({ name: title(l.name), qty: Number(l.qty) || 0, unit: l.unit || '', rate: Number(l.rate) || 0 })), stk, ...(skipped.length ? { skipped } : {}),
         });
       }).result;
     }
@@ -143,17 +164,25 @@
       }).journal;
     }
 
-    stock({ name, action, qty, unit, min, price }) {
+    stock({ name, action, qty, unit, min, price, reunit }) {
       const nm = title(name);
       if (!nm) throw new Error('Cheez ka naam batayein');
       return this.batch(() => {
         const ex = this.findProduct(nm);
         const base = ex || { id: uid(), name: nm, qty: 0, unit: unit || '', min: 0, price: 0 };
         const next = Object.assign({}, base);
-        const q = Math.max(0, Number(qty) || 0);
-        if (unit) next.unit = unit;
+        let q = Math.max(0, Number(qty) || 0);
+        const counts = action === 'add' || action === 'remove' || action === 'set';
+        let perUnit = 1;
+        if (unit && unit !== base.unit && (reunit || !base.unit || action === 'none')) next.unit = unit;
+        else if (unit && unit !== base.unit && (counts || action === 'price')) {
+          const c = convert(1, unit, base.unit);
+          if (c !== null) { q = round(q * c); perUnit = c; }
+          else if (!base.qty && action !== 'remove') next.unit = unit;
+          else throw new Error(`${base.name} ka stock ${base.unit} mein hai, ${unit} se hisaab nahi lagta. ${base.unit} mein likhein.`);
+        }
         if (min != null && min !== '') next.min = Math.max(0, Number(min) || 0);
-        if (price != null && price !== '') next.price = Math.max(0, Number(price) || 0);
+        if (price != null && price !== '') next.price = round(Math.max(0, Number(price) || 0) / perUnit);
         if (action === 'add') next.qty = round(base.qty + q);
         else if (action === 'remove') next.qty = Math.max(0, round(base.qty - q));
         else if (action === 'set') next.qty = q;
@@ -268,10 +297,12 @@
   const FIXED = { dedh: 1.5, derh: 1.5, dhai: 2.5, dhaai: 2.5, adhai: 2.5, aadha: 0.5, adha: 0.5, aadhi: 0.5, adhi: 0.5 };
   const MODS = { sawa: 0.25, sadhe: 0.5, saadhe: 0.5, saade: 0.5, saray: 0.5, sare: 0.5, paune: -0.25, pone: -0.25 };
 
+  /* 1,500 and 1,00,000 are one number */
+  const ungroup = s => s.replace(/\b\d{1,3}(?:,\d{2,3})*,\d{3}\b/g, m => m.replace(/,/g, ''));
+
   function normalize(s) {
-    let t = ' ' + String(s).toLowerCase() + ' ';
+    let t = ' ' + ungroup(String(s).toLowerCase()) + ' ';
     t = t.replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[०-९]/g, d => '०१२३४५६७८९'.indexOf(d));
-    t = t.replace(/(\d),(?=\d{2,3}\b)/g, '$1');
     t = t.replace(/\/-/g, ' ').replace(/₨|\bpkr\b|\brs\.?(?=\s|\d)/g, ' rupay ');
     t = t.replace(/(\d+(?:\.\d+)?)\s*k\b/g, (m, n) => String(Number(n) * 1000));
     t = t.replace(/(\d)(?=(kg|kilo|gram|g|ltr|litre|liter|pkt|packet|pcs|so|sau|hazar|hazaar|lakh|rupay|rupees|ka|ki|ke)\b)/g, '$1 ');
@@ -291,6 +322,11 @@
       [/ (gyi|gayi|gai) /g, ' gayi '],
       [/ (k|kay) /g, ' ke '],
       [/ nay /g, ' ne '],
+      [/ (sy|say) /g, ' se '],
+      [/ aj /g, ' aaj '],
+      [/ (hoi|huwi|huva|hova) /g, ' hui '],
+      [/ (nahin|nhi|nahii|nahe|nae) /g, ' nahi '],
+      [/ (lotaye|lotaya|lautaye|lautaya|lautae|lota diye|lauta diye) /g, ' wapas diya '],
     ];
     for (const [re, to] of R) { t = t.replace(re, to); t = t.replace(re, to); }
     return t.trim();
@@ -305,6 +341,7 @@
       while (j < tok.length) {
         const w = tok[j], next = tok[j + 1];
         if (isNum(w)) { if (cur !== null) break; cur = Number(w); }
+        else if ((w === 'pao' || w === 'paao') && (next === 'kg' || next === 'kilo')) { if (cur !== null) break; cur = 0.25; }
         else if (w in FIXED) { if (cur !== null) break; cur = FIXED[w]; }
         else if (w in MODS && (next in WORDNUM || next in MULT || isNum(next || ''))) { mod = MODS[w]; }
         else if (w in WORDNUM) {
@@ -330,7 +367,7 @@
   }
 
   const set = s => new Set(s.split(' '));
-  const STOP = set('aaj kal parson parso abhi phir hai hain ho hoga hogaya hogayi gaya gayi gaye tha thi thay the ka ki ke ko ne se mein par pe bhi wala wali walay rupay hua hui huay huye kar karo karna karni karne kardo karen karein kia kiya kiye do de dedo likh likho likhna likhdo add stock maal dukaan shop mera meri mere hamara hamari yar yaar please plz zara sir kuch thora thoda bilkul sara saara naya nayi order list mangwana mangwani mangwane mangwao mangao mangana mangani mangwa mangwado mangwalo mangwaya lana lani lane lao lekar leke aana aaya aayi aaye aya ayi aye khatam kam reh raha rahi rahe bacha bachi becha bechi beche bechay bech bika biki bike bikri sale sold udhaar diya liya kharcha kharch khareeda khareedi khareede kharida kharidi kharide khareed kharid payment adaigi ada wasool wasooli wapas jama total mila mile mili mil paisay paise amount hisaab khata khate baqaya balance karwaya karwaye karaya karaye karwa naqad cash rakh rakha rakho daalo dalo chahiye chahye bata batao wastay mene maine hum humne mujhe isko usko ye yeh wo woh is us nai rate price qeemat keemat daam uthaya bheja bheje chukaya chukaye transfer paid pay recover barha badha dena dene lena lene hone wali pad gaya supplier suppliers grahak customer sab kis kaun kon kitna kitni kitne kya kul report batao dikhao');
+  const STOP = set('aaj kal parson parso abhi phir hai hain ho hoga hogaya hogayi gaya gayi gaye tha thi thay the ka ki ke ko ne se mein par pe bhi wala wali walay rupay hua hui huay huye kar karo karna karni karne kardo karen karein kia kiya kiye do de dedo likh likho likhna likhdo add stock maal dukaan shop mera meri mere hamara hamari yar yaar please plz zara sir kuch thora thoda bilkul sara saara le naya nayi order list mangwana mangwani mangwane mangwao mangao mangana mangani mangwa mangwado mangwalo mangwaya lana lani lane lao lekar leke aana aaya aayi aaye aya ayi aye khatam kam reh raha rahi rahe bacha bachi becha bechi beche bechay bech bika biki bike bikri sale sold udhaar diya liya kharcha kharch khareeda khareedi khareede kharida kharidi kharide khareed kharid payment adaigi ada wasool wasooli wapas jama total mila mile mili mil paisay paise amount hisaab khata khate baqaya balance karwaya karwaye karaya karaye karwa naqad cash rakh rakha rakho daalo dalo chahiye chahye bata batao wastay mene maine hum humne mujhe isko usko ye yeh wo woh is us nai rate price qeemat keemat daam uthaya bheja bheje chukaya chukaye transfer paid pay recover barha badha dena dene lena lene hone wali pad gaya supplier suppliers grahak customer sab kis kaun kon kitna kitni kitne kya kul report batao dikhao');
   const SELF = set('mein maine mene hum humne apne');
   const nameTok = w => w && !STOP.has(w) && !SELF.has(w) && !(w in UNITS) && !/^\d/.test(w) && w !== 'aur' && w !== 'or';
 
@@ -425,7 +462,18 @@
       return [{ op: 'todo', text: text || raw.trim(), due: has(/ kal /) ? addDays(today, 1) : has(/ (parson|parso) /) ? addDays(today, 2) : '' }];
     }
 
+    /* never write down what did not happen: "nahi", a delete request, a promise or a request */
+    if (has(/ (nahi|mat|delete|mitao|mita|hatao|hata|cancel|galti) /)) return [];
+    if (ex.amount !== null && (has(/ (dunga|doonga|dungi|dega|degi|denge|dengay|lunga|lungi|lega|legi|lenge|manga|maanga|mang|maang|mangta|mangti) /) || has(/ (dena|dene|lena|lene) (hai|hain) /))) return [];
+
+    /* "Ali ne sab paise de diye" */
+    if (ex.amount === null && has(/ (sab|sara|saara|poora|pura|poore|pure) /) && has(/ ne /) && has(/ (diya|wapas|jama|ada|chukaya|chukaye) /)) {
+      const party = known || nameBefore(tok, ['ne']);
+      return party ? [{ op: 'settle', party, date: past }] : [];
+    }
+
     /* stock finished or running low */
+    if (has(/ khatam (hone|ho raha|ho rahi|ho rahe) /)) return items().map(name => ({ op: 'stock', action: 'low', name }));
     if (has(/ khatam /) && !has(/ (udhaar|hisaab|khata) /)) return items().map(name => ({ op: 'stock', action: 'finished', name }));
     if (has(/ kam (hai|hain|reh|ho|par|pad|hone|bacha|bachi) /) && ex.amount === null) return items().map(name => ({ op: 'stock', action: 'low', name }));
 
@@ -451,13 +499,22 @@
     }
 
     /* money coming back from a customer */
-    if (ex.amount !== null && !has(/ udhaar (liya|manga|maanga) /)) {
+    if (ex.amount !== null && (!has(/ udhaar liya /) || has(/ (wapas|wasool|wasooli|jama) /))) {
+      /* "Ali ko 500 wapas" means money went out: ask, don't record it as received */
+      if (has(/ wapas /) && has(/ ko /) && !has(/ (ne|se) /)) return [];
       let party = '';
       const byNe = nameBefore(tok, ['ne']);
       if (byNe && !has(/ ko /) && has(/ (diya|wapas|jama|ada|bheje|bheja|chukaya|chukaye|transfer|paid|pay) /)) party = byNe;
       if (!party && has(/ se /) && has(/ (wasool|wasooli|mile|mila|mil|liya|aaye|aaya|recover) /) && !has(/ (maal|khareeda|kharida|khareedi) /)) party = nameBefore(tok, ['se']);
       if (!party && has(/ (wasool|wasooli|wapas) /)) party = known || nameBefore(tok, ['se', 'ne', 'ka', 'ki']) || tok.filter(nameTok).slice(0, 2).join(' ');
+      if (!party && has(/ jama /)) party = known || nameBefore(tok, ['ne', 'ke', 'ka', 'se']);
       if (party) return entry('wasooli', { party: known || party });
+    }
+
+    /* "Ali ke 500 baqi hain, likh lo" */
+    if (ex.amount !== null && has(/ (baqi|baqaya) /) && has(/ (likh|likho|likhlo|likhdo) /)) {
+      const party = known || nameBefore(tok, ['ke', 'ka', 'ki', 'pe', 'par']);
+      return party ? entry('udhaar', { party }) : [];
     }
 
     /* credit given */
@@ -474,7 +531,7 @@
     /* paying a supplier, or a plain "X ko 500 diye" */
     if (ex.amount !== null && has(/ ko /) && has(/ (diya|ada|bheja|bheje|payment|adaigi) /)) {
       const party = known || nameBefore(tok, ['ko']);
-      if (party) {
+      if (party && (known || !/^(bijli|gas|internet|mazdoor|mazdur|mulazim|naukar|chowkidar)( |$)/.test(party))) {
         const sup = has(/ (payment|adaigi|ada|supplier) /) || (ctx.parties || []).some(p => p.kind === 'supplier' && keyOf(p.name) === keyOf(party));
         return entry(sup ? 'adaigi' : 'udhaar', { party });
       }
@@ -483,9 +540,9 @@
     const sold = has(/ (sale|bikri|bika|biki|bike|becha|bechi|beche|bechay|bech|sold) /);
 
     /* expenses */
-    const exp = s.match(/ (kharcha|kharch|bill|kiraya|kiraye|rent|tankhwah|tankha|tankhwa|salary|petrol|diesel|transport|rickshaw|mazdoori|mazdori|safai|bijli|gas|internet|chai (?:pani|pe|par|wale|ka)) /);
+    const exp = s.match(/ (kharcha|kharch|bill|kiraya|kiraye|rent|tankhwah|tankha|tankhwa|salary|petrol|diesel|transport|rickshaw|mazdoor|mazdur|mulazim|naukar|chowkidar|mazdoori|mazdori|safai|bijli|gas|internet|chai (?:pani|pe|par|wale|ka)) /);
     if (exp && ex.amount !== null && !sold) {
-      const note = tok.filter(w => !/^\d/.test(w) && !set('aaj kal ka ki ke ko ne pe par mein hai tha rupay diya liya hua kiya wastay').has(w)).join(' ');
+      const note = tok.filter(w => !/^\d/.test(w) && !set('aaj kal ka ki ke ko ne pe par mein hai tha rupay diya liya hua kiya wastay de bhar kar wale wala lagaye lagaya lagay').has(w)).join(' ');
       return entry('kharcha', { note: title(note) });
     }
 
@@ -520,7 +577,7 @@
   }
 
   function parse(text, ctx = {}) {
-    const clean = String(text || '').replace(/(\d),(?=\d{3}\b)/g, '$1');
+    const clean = ungroup(String(text || ''));
     const segs = clean.split(/(?:[\n;۔।]+|\.(?!\d))/).map(x => x.trim()).filter(Boolean);
     const actions = [], unknown = [];
     for (const seg of segs) {
@@ -535,6 +592,14 @@
           const ex = extract(tok);
           const who = nameBefore(tok, ['ko', 'ne', 'ka', 'se']);
           if (who && ex.amount !== null && ex.nums.length === 1) each[i] = [{ op: 'entry', type: prev.type, amount: ex.amount, party: who, date: prev.date }];
+        }
+        for (let i = each.length - 2; i >= 0; i--) {
+          const next = each[i + 1][0];
+          if (each[i].length || !next || next.op !== 'entry' || next.type !== 'udhaar') continue;
+          const tok = numerize(normalize(parts[i]).split(' ').filter(Boolean));
+          const ex = extract(tok);
+          const who = nameBefore(tok, ['ko']);
+          if (who && ex.amount !== null && ex.nums.length === 1 && !tok.some(w => w === 'nahi')) each[i] = [{ op: 'entry', type: 'udhaar', amount: ex.amount, party: who, date: next.date }];
         }
         if (each.every(a => a.length)) res = each.flat();
       }
@@ -596,11 +661,19 @@
       if (e.d !== (ctx.today || ymd())) text += ` [${e.d}]`;
       const t = TYPES[e.type];
       if (t.cust || t.sup) text += '\n' + balanceLine(store, e.party);
+      if (e.skipped) text += `\n${e.skipped.join(', ')} ka stock nahi badla (unit alag hai). Maal mein khud theek karein.`;
       return { text };
+    }
+    if (a.op === 'settle') {
+      const c = balances(store.s.entries).cust.find(x => x.key === keyOf(a.party));
+      if (!c || !(c.bal > 0)) throw new Error(`${title(a.party)} ka koi udhaar baqi nahi.`);
+      return applyAction(store, { op: 'entry', type: 'wasooli', amount: c.bal, party: c.name, date: a.date }, ctx);
     }
     if (a.op === 'sold') {
       const p = store.findProduct(a.name);
-      if (p && p.price > 0) return applyAction(store, { op: 'entry', type: 'sale', amount: round(p.price * a.qty), item: p.name, qty: a.qty, unit: a.unit || p.unit, date: a.date }, ctx);
+      const inStockUnit = p ? convert(a.qty, a.unit, p.unit) : a.qty;
+      if (p && inStockUnit === null) throw new Error(`${p.name} ${p.unit} mein bikti hai. ${p.unit} mein likhein, ya raqam ke saath likhein.`);
+      if (p && p.price > 0) return applyAction(store, { op: 'entry', type: 'sale', amount: round(p.price * inStockUnit), item: p.name, qty: a.qty, unit: a.unit || p.unit, date: a.date }, ctx);
       const x = store.stock({ name: a.name, action: 'remove', qty: a.qty, unit: a.unit });
       return { text: `Stock se ${qtyText(a.qty, a.unit)} ${x.name} kam kiya. Baqi: ${x.qty} ${x.unit}\nSale ki raqam bhi likhni ho to batayein.`.trim() };
     }
@@ -660,5 +733,34 @@
     return changed;
   }
 
-  return { TYPES, COLLS, Store, emptyState, totals, balances, lowStock, topItems, reportText, parse, normalize, numerize, run, applyAction, answer, balanceLine, docKey, docBody, absorb, ymd, addDays, money, round, keyOf, itemKey, title, uid, stamp };
+  /* merge another copy of the data (another tab) into this one, newest record wins */
+  function merge(state, other) {
+    let changed = false;
+    for (const c of COLLS) if (absorb(state, c, { items: other[c] })) changed = true;
+    if (absorb(state, 'settings', other.settings)) changed = true;
+    return changed;
+  }
+
+  /* bring back a backup without ever replacing newer live data */
+  const text = v => typeof v === 'string' && v.trim() !== '';
+  const VALID = {
+    entries: r => !!TYPES[r.type] && isDate(r.d) && Number.isFinite(r.amount) && r.amount > 0 && (r.party == null || typeof r.party === 'string'),
+    products: r => text(r.name) && Number.isFinite(r.qty),
+    orders: r => text(r.name),
+    todos: r => text(r.text),
+    parties: r => text(r.name),
+  };
+  function restore(store, data) {
+    let added = 0, bad = 0;
+    for (const c of COLLS) for (const r of Array.isArray(data[c]) ? data[c] : []) {
+      if (r && r.del) continue;
+      if (!r || typeof r.id !== 'string' || !VALID[c](r)) { bad++; continue; }
+      const cur = store.s[c].find(x => x.id === r.id);
+      if (cur && !cur.del && (cur.m || 0) >= (r.m || 0)) continue;
+      store.put(c, r); added++;
+    }
+    return { added, bad };
+  }
+
+  return { convert, merge, restore, isDate, TYPES, COLLS, Store, emptyState, totals, balances, lowStock, topItems, reportText, parse, normalize, numerize, run, applyAction, answer, balanceLine, docKey, docBody, absorb, ymd, addDays, money, round, keyOf, itemKey, title, uid, stamp };
 });
