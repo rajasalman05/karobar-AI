@@ -2,3 +2,5 @@ test/*.png
 __pycache__/
 node_modules/
 .DS_Store
+test/*.jpg
+test/*.pdf

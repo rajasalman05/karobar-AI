@@ -1,0 +1,24 @@
+{
+  "id": "/",
+  "name": "Karobar AI",
+  "short_name": "Karobar AI",
+  "description": "Dukandar ka digital munshi. Roman Urdu mein likhein ya bolein, udhaar, sale, stock aur report sab tayyar.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "/?source=app",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f3f7f3",
+  "theme_color": "#06391f",
+  "categories": ["business", "finance", "productivity"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Bolo (AI)", "short_name": "Bolo", "url": "/?tab=chat&source=shortcut", "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Khata", "short_name": "Khata", "url": "/?tab=khata&source=shortcut", "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }] }
+  ]
+}

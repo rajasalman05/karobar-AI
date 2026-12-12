@@ -73,19 +73,28 @@
     if (ok) setStatus('cloud');
   }
 
-  /* anything saved on this device that the cloud does not have yet */
-  function markMissing(remote) {
+  /* anything saved on this device that the cloud does not have yet.
+     `partial` means `remote` holds only the documents that changed, so other documents are left alone. */
+  function markMissing(remote, partial) {
     for (const c of E.COLLS) for (const r of real.s[c]) {
-      const key = E.docKey(c, r), body = remote.get(key);
+      const key = E.docKey(c, r);
+      if (partial && !remote.has(key)) continue;
+      const body = remote.get(key);
       const there = body && (body.items || []).find(x => x.id === r.id);
       if (!there || (there.m || 0) < r.m) dirty.add(key);
     }
+    if (partial && !remote.has('settings')) return;
     const st = remote.get('settings');
     if (real.s.settings.m && (!st || (st.m || 0) < real.s.settings.m)) dirty.add('settings');
   }
 
-  async function initCloud() {
-    if (!window.claude) { setStatus('local'); return; }
+  function initCloud() {
+    if (window.claude) return initClaudeCloud();
+    if (webMode()) return initWebStart();
+    setStatus('local');
+  }
+
+  async function initClaudeCloud() {
     try {
       const [db, user] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
       const id = db && user ? await user.id() : null;
@@ -105,6 +114,193 @@
         if (changed) { saveLocal(); refresh(); }
       }, () => { clearTimeout(slow); setStatus('local'); });
     } catch (e) { setStatus('local'); }
+  }
+
+  /* ---------- web account: login, sync and install (website only, never inside Claude) ---------- */
+  const webMode = () => !window.claude && typeof WEB !== 'undefined' && WEB.enabled();
+  const GUEST = 'karobar-guest', INSTALL_X = 'karobar-install-x';
+  const getFlag = k => { try { return localStorage.getItem(k) === '1'; } catch (e) { return false; } };
+  const setFlag = (k, on) => { try { if (on) localStorage.setItem(k, '1'); else localStorage.removeItem(k); } catch (e) { /* storage blocked */ } };
+  const AUTH_TEXT = {
+    invalid_credentials: 'Email ya password galat hai.',
+    email_not_confirmed: 'Pehle email mein bheja gaya link kholein, phir login karein.',
+    user_already_exists: 'Ye email pehle se registered hai. Login karein.',
+    weak_password: 'Password kamzor hai. Zyada lamba rakhein, harf aur number milakar.',
+    over_email_send_rate_limit: 'Bohat email ho gayi hain. Thori der baad try karein.',
+    over_request_rate_limit: 'Bohat koshishein ho gayi. Thori der baad try karein.',
+    signup_disabled: 'Naye account abhi band hain.',
+    validation_failed: 'Email ya password sahi nahi likha.',
+    otp_expired: 'Link purana ho gaya. Dobara bhejein.',
+    access_denied: 'Link kaam nahi kiya. Dobara bhejein.',
+    same_password: 'Naya password purane se alag rakhein.',
+    offline: 'Internet nahi chal raha. Check karke dobara try karein.',
+  };
+  const authText = code => AUTH_TEXT[code] || 'Kuch gadbad hui. Dobara try karein.';
+
+  let authMode = 'login';
+  function authNote(msg, bad = true) {
+    const n = $('#a-note');
+    if (!n) return;
+    n.textContent = msg || ''; n.className = 'authnote' + (bad ? ' err' : ''); n.hidden = !msg;
+  }
+  function authScreen(note, email, bad) {
+    const signup = authMode === 'signup';
+    $('#auth').innerHTML = `<div class="authbox">
+      <img class="authlogo" src="logo.png" alt="Karobar AI">
+      <h1>${signup ? 'Naya account banayein' : 'Karobar AI mein login'}</h1>
+      <p class="authsub">Apna hisaab har phone par mehfooz rakhein.</p>
+      <p id="a-note" class="authnote" role="status" hidden></p>
+      <form id="f-auth" novalidate>
+        <label class="field">Email<input id="a-email" type="email" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false"></label>
+        <label class="field">Password<input id="a-pass" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}"></label>
+        <button class="btn" id="a-go">${signup ? 'Account banayein' : 'Login'}</button>
+      </form>
+      <div class="authlinks">
+        <button type="button" data-act="auth-mode">${signup ? 'Pehle se account hai? Login karein' : 'Naya account banayein'}</button>
+        ${signup ? '' : '<button type="button" data-act="auth-forgot">Password bhool gaye?</button>'}
+        <button type="button" data-act="auth-guest">Bina login ke try karein</button>
+      </div>
+      <small>Bina login ke data sirf is phone mein rehta hai aur AI nahi chalta.</small></div>`;
+    $('#auth').hidden = false; $('#app').inert = true;
+    if (email) $('#a-email').value = email;
+    authNote(note, bad !== false);
+  }
+  function hideAuth() { $('#auth').hidden = true; $('#auth').innerHTML = ''; $('#app').inert = false; }
+
+  async function authSubmit() {
+    const email = $('#a-email').value.trim(), pass = $('#a-pass').value;
+    if (!/^\S+@\S+\.\S+$/.test(email)) return authNote('Sahi email likhein.');
+    if (pass.length < 8) return authNote('Password kam az kam 8 huroof ka rakhein.');
+    const btn = $('#a-go');
+    btn.disabled = true; authNote('');
+    try {
+      if (authMode === 'signup') {
+        const r = await WEB.signUp(email, pass);
+        if (!r.session) { authMode = 'login'; return authScreen('Aap ke email par link bheja hai. Link kholein, phir yahan login karein. Email na aaye to spam dekhein. Agar ye email pehle se registered hai to seedha login karein.', email, false); }
+      } else await WEB.signIn(email, pass);
+      startAccount();
+    } catch (e) {
+      btn.disabled = false;
+      authNote(authText(e.code));
+    }
+  }
+  async function authForgot() {
+    const email = $('#a-email').value.trim();
+    if (!/^\S+@\S+\.\S+$/.test(email)) return authNote('Pehle upar apna email likhein, phir "Password bhool gaye" dabayein.');
+    try { await WEB.recover(email); authNote('Agar ye email registered hai to password badalne ka link bhej diya gaya hai.', false); }
+    catch (e) { authNote(authText(e.code)); }
+  }
+  function passwordSheet() {
+    openSheet(`${sheetHead('Naya password')}<form id="f-pass" style="display:flex;flex-direction:column;gap:10px"><label class="field">Naya password (kam az kam 8 huroof)<input id="p-new" type="password" autocomplete="new-password"></label><button class="btn">Password badlein</button></form>`);
+  }
+  async function passwordSave() {
+    const p = $('#p-new').value;
+    if (p.length < 8) return toast('Password kam az kam 8 huroof ka rakhein.');
+    try { await WEB.setPassword(p); closeSheet(); toast('Password badal gaya'); }
+    catch (e) { toast(authText(e.code)); }
+  }
+
+  let lastSeen = '', pollTimer = 0, pulling = false;
+  const shiftBack = ts => { const t = Date.parse(String(ts).replace(/(\.\d{3})\d+/, '$1')); return Number.isFinite(t) ? new Date(t - 5000).toISOString() : ''; };
+  function startAccount() {
+    const u = WEB.user();
+    if (!u) return authScreen();
+    hideAuth(); setFlag(GUEST, false);
+    if (cachedUid && cachedUid !== u.id) { real.s = E.emptyState(); dirty.clear(); msgs = []; renderChat(); }
+    cachedUid = u.id; cloud.uid = u.id; cloud.ready = false; lastSeen = '';
+    cloud.col = { doc: key => ({ set: body => WEB.put(key, body) }) };
+    sample = WEB.sample; canImage = true; aiBlocked = false;
+    loadChat(u.id); renderChat();
+    saveLocal(); setStatus('loading'); paintMode(); refresh();
+    WEB.aiReady().then(ok => { if (!ok && cloud.uid === u.id) { aiBlocked = true; paintMode(); refresh(); } });
+    syncNow();
+    clearInterval(pollTimer);
+    pollTimer = setInterval(() => { if (!document.hidden) syncNow(); }, 30000);
+  }
+  /* Supabase gives no push to this plain client, so every 30 seconds (and when the app comes back) we ask what changed.
+     Records merge newest-wins, so two phones can write at once; a document one phone overwrote is rewritten by the other. */
+  async function syncNow() {
+    if (!cloud.uid || pulling) return;
+    pulling = true;
+    const first = !cloud.ready;
+    const slow = first ? setTimeout(() => setStatus('waiting'), 10000) : 0;
+    try {
+      const { rows, latest } = await WEB.pull(first ? '' : lastSeen);
+      clearTimeout(slow);
+      if (!cloud.uid) return;
+      const remote = new Map();
+      let changed = false;
+      for (const r of rows) { remote.set(r.key, r.body); if (E.absorb(real.s, r.key, JSON.parse(JSON.stringify(r.body)))) changed = true; }
+      if (latest) lastSeen = shiftBack(latest);
+      markMissing(remote, !first);
+      cloud.ready = true;
+      if (changed) { saveLocal(); refresh(); }
+      if (dirty.size) { clearTimeout(flushTimer); flushTimer = setTimeout(flush, 300); }
+      else if (!cloud.busy) setStatus('cloud');
+    } catch (e) {
+      clearTimeout(slow);
+      if (cloud.uid) { setStatus('waiting'); if (first) setTimeout(syncNow, 6000); }
+    } finally { pulling = false; }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && cloud.uid) syncNow(); });
+  window.addEventListener('online', () => { if (cloud.uid) { syncNow(); clearTimeout(flushTimer); flushTimer = setTimeout(flush, 500); } });
+
+  /* the login ended somewhere else or was revoked: keep this phone's data so nothing is lost */
+  function onSignedOut() {
+    clearInterval(pollTimer);
+    cloud.uid = ''; cloud.col = null; cloud.ready = false; sample = null;
+    setStatus('local'); paintMode();
+    authMode = 'login';
+    authScreen('Aap ka login khatam ho gaya. Dobara login karein, aap ka data mehfooz hai.', '', false);
+  }
+  function logoutSheet() {
+    const unsynced = dirty.size > 0 || cloud.status === 'waiting' || cloud.status === 'saving';
+    openSheet(`${sheetHead('Logout karein?')}<p>${unsynced ? 'Kuch naye changes abhi cloud mein save nahi hue, logout se wo mit sakte hain. Pehle internet par aa kar "Mehfooz" likha aane dein.' : 'Is phone se aap ka data hat jayega. Dobara login karne par cloud se wapas aa jayega.'}</p><div class="row"><button class="btn warn" data-act="logout-yes">Logout</button><button class="btn ghost" data-act="close">Nahi</button></div>`);
+  }
+  async function logout() {
+    if (abort) abort.abort();
+    clearTimeout(saveTimer); clearTimeout(flushTimer); clearInterval(pollTimer);
+    cloud.uid = ''; cloud.col = null; cloud.ready = false; lastSeen = '';
+    real.s = E.emptyState(); dirty.clear(); cachedUid = ''; msgs = []; demo = null; sample = null;
+    try { localStorage.removeItem(LS); localStorage.removeItem(CHAT_LS); } catch (e) { /* storage blocked */ }
+    closeSheet(); setStatus('loading'); go('home'); renderChat();
+    authMode = 'login'; authScreen();
+    await WEB.signOut();
+    dirty.clear();
+  }
+  async function initWebStart() {
+    WEB.onEvent(ev => { if (ev.type === 'signedout') onSignedOut(); });
+    const h = WEB.takeHash();
+    let type = '';
+    if (h && h.error) toast(authText(h.error));
+    else if (h) { try { type = await WEB.adopt(h); } catch (e) { toast('Link kaam nahi kiya. Dobara login karein.'); } }
+    if (WEB.user()) {
+      startAccount();
+      if (type === 'recovery') passwordSheet();
+      else if (type === 'signup') toast('Email confirm ho gayi. Khush aamdeed!');
+    } else if (getFlag(GUEST)) setStatus('local');
+    else authScreen();
+  }
+  function accountCard() {
+    if (!webMode()) return '';
+    const u = WEB.user();
+    return `<section class="card"><h3>Account</h3>${u
+      ? `<p class="empty acct">${esc(u.email)}</p><div class="row"><button class="btn ghost" data-act="logout">Logout</button></div>`
+      : '<p class="empty">Abhi login nahi hai. Data sirf is phone mein hai aur AI nahi chalta.</p><div class="row"><button class="btn" data-act="auth-open">Login ya account banayein</button></div>'}</section>`;
+  }
+
+  /* install as an app (PWA) */
+  let installEv = null;
+  const standalone = () => { try { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch (e) { return false; } };
+  const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEv = e; refresh(); });
+  window.addEventListener('appinstalled', () => { installEv = null; toast('App install ho gayi'); refresh(); });
+  function installCard(always) {
+    if (window.claude || standalone() || !(installEv || isIOS()) || (!always && getFlag(INSTALL_X))) return '';
+    const later = txt => (always ? '' : `<div class="row" style="margin-top:8px">${installEv ? '<button class="btn small" data-act="install">Install karein</button>' : ''}<button class="btn small ghost" data-act="install-x">${txt}</button></div>`);
+    return installEv
+      ? `<section class="card install"><img src="icon-192.png" alt=""><div class="grow"><b>Phone par app rakhein</b><small>Home screen se foran khulti hai aur internet ke bina bhi chalti hai.</small>${always ? '<div class="row" style="margin-top:8px"><button class="btn small" data-act="install">Install karein</button></div>' : later('Baad mein')}</div></section>`
+      : `<section class="card install"><img src="icon-192.png" alt=""><div class="grow"><b>iPhone par app rakhein</b><small>Safari mein neeche Share dabayein, phir "Add to Home Screen" chunein.</small>${later('Samajh gaya')}</div></section>`;
   }
 
   /* ---------- AI, voice and downloads ---------- */
@@ -208,6 +404,8 @@
     const quick = [['bill', 'bill', 'Naya bill'], ['udhaar', 'up', 'Udhaar diya'], ['wasooli', 'down', 'Wasooli'], ['sale', 'cash', 'Sale'], ['kharcha', 'wallet', 'Kharcha'], ['scan', 'cam', 'Register photo']]
       .map(([a, i, l]) => `<button ${a === 'bill' || a === 'scan' ? `data-act="${a}"` : `data-act="entry" data-type="${a}"`}>${icon(i)}${l}</button>`).join('');
     return `
+      ${monthCard()}
+      ${demo ? '' : installCard()}
       ${fresh ? `<section class="card welcome"><img src="logo.png" alt="Karobar AI, Smart Business. Simplified."><h2>Assalam o alaikum</h2><p>Dukaan ki baat Roman Urdu mein likhein ya bolein. Hisaab main rakhunga.</p>
         <div class="chips">${['Ali ko 500 udhaar diya', 'Aaj ki sale 12000', 'Cheeni khatam ho gayi'].map(x => `<button data-act="say" data-text="${esc(x)}">${esc(x)}</button>`).join('')}</div>
         <div class="row" style="margin-top:12px"><button class="btn ghost" data-act="demo">Demo dukaan dekhein</button><button class="btn ghost" data-act="settings">Dukaan ka naam likhein</button></div></section>` : ''}
@@ -312,6 +510,7 @@
       ${top.length ? `<section class="card"><h3>Zyada bikne wali cheezen</h3><ul class="list">${top.map(x => `<li><div class="grow"><b>${esc(x.name)}</b></div><span class="amt">${esc(x.qty)} ${esc(x.unit)}</span></li>`).join('')}</ul></section>` : ''}
       ${ui.rep === 'day' ? `<section class="card"><h3>Galla milayein</h3><div class="grid2" style="margin-top:8px"><label class="field">Subah galle mein<input id="g-open" inputmode="numeric" placeholder="0"></label><label class="field">Abhi gin kar<input id="g-count" inputmode="numeric" placeholder="0"></label></div><p id="g-out" class="empty">Gina hua cash likhein, farq yahan dikhega.</p></section>` : ''}
       <section class="card"><div class="head"><h3>AI ka mashwara</h3><button class="btn small" data-act="advice" ${aiOn() ? '' : 'disabled'}>Mashwara lein</button></div><p class="advice" id="advice">${esc(ui.advice || (aiOn() ? 'Is report par AI se pooch sakte hain.' : 'AI is waqt band hai.'))}</p></section>
+      ${monthListCard()}
       <div class="row">${waButton(text, '', 'WhatsApp pe report')}<button class="btn ghost" data-act="copy" data-text="${esc(text)}">Report copy</button><button class="btn ghost" data-act="csv">Excel (CSV) file</button></div>`;
   }
 
@@ -383,6 +582,7 @@
       <label class="field">AI assistant<select id="s-ai"><option value="1" ${st.aiOn !== false ? 'selected' : ''}>AI on (har zaban samajhta hai)</option><option value="0" ${st.aiOn === false ? 'selected' : ''}>AI off (built-in Roman Urdu, foran)</option></select></label>
       <label class="field">Voice ki zaban<select id="s-lang">${[['ur', 'Urdu'], ['hi', 'Hindi'], ['en', 'English'], ['', 'Phone/browser wali']].map(([v, l]) => `<option value="${v}" ${st.lang === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <button class="btn">Save karein</button></form>
+      ${accountCard()}${installCard(true)}
       <section class="card"><h3>Data</h3><div class="row" style="margin-top:8px"><button class="btn ghost" data-act="backup">Backup file</button><button class="btn ghost" data-act="restore">Backup wapas laayein</button><button class="btn ghost" data-act="csv-all">Sari entries CSV</button><button class="btn ghost" data-act="${demo ? 'demo-off' : 'demo'}">${demo ? 'Demo band karein' : 'Demo dukaan'}</button><button class="btn ghost" data-act="wipe">Sara data mitayein</button></div></section>
       <claude-share></claude-share>`);
   }
@@ -391,6 +591,60 @@
     const cell = v => { let t = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(t) && typeof v !== 'number') t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
     const rows = [['Tareekh', 'Qisam', 'Raqam', 'Naam', 'Cheez', 'Miqdaar', 'Unit', 'Note']].concat(entries.slice().sort((a, z) => a.t - z.t).map(e => [e.d, E.TYPES[e.type].label, e.amount, e.party, e.item, e.qty || '', e.unit, e.note]));
     download(name, '﻿' + rows.map(r => r.map(cell).join(',')).join('\r\n'));
+  }
+
+  /* ---------- monthly report (PDF) ---------- */
+  const monthDays = ym => new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0).getDate();
+  const hasEntries = (s, ym) => s.s.entries.some(e => !e.del && e.d.startsWith(ym));
+  function markSeen(ym) { if (!demo && (real.s.settings.reportSeen || '') < ym) saveSettings({ reportSeen: ym }); }
+  async function savePdf(bytes, name) {
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+    if (downloads) {
+      try { await downloads.save({ filename: name, data: blob }); }
+      catch (e) { if (e.code !== 'declined') toast('PDF save nahi hui. Claude ko browser mein kholein.'); }
+    } else if (!window.claude) {
+      const a = document.createElement('a'), url = URL.createObjectURL(blob);
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 15000);
+    } else toast('Yahan file download nahi hoti. Claude ko browser mein kholein.');
+  }
+  function canShareFile() {
+    try { return typeof navigator.canShare === 'function' && navigator.canShare({ files: [new File(['x'], 'x.pdf', { type: 'application/pdf' })] }); } catch (e) { return false; }
+  }
+  /* the report is built from the data on the spot, so it is always up to date */
+  function monthSheet(ym) {
+    const s = S(), d = RPT.data(s, ym), t = d.t;
+    markSeen(ym);
+    const rows = [['Kul bikri', t.karobar], ['Maal aaya', t.kharid + t.udhaar_liya], ['Kharcha', t.kharcha], ['Wasooli', t.wasooli], ['Galla (naqad)', t.galla]];
+    openSheet(`${sheetHead(d.name + ' ki report')}
+      ${ym === E.ymd().slice(0, 7) ? '<p class="empty">Mahina abhi chal raha hai, report ab tak ke hisaab se hai.</p>' : ''}
+      <section class="card"><table class="stats"><tbody>${rows.map(([k, v]) => `<tr><th>${k}</th><td>${money(v)}</td></tr>`).join('')}<tr class="sum"><th>Andazan bachat</th><td>${money(t.bachat)}</td></tr></tbody></table></section>
+      <p class="empty">PDF mein roz ki bikri ka chart, maal ki list, kharcha, zyada bikne wali cheezen, lene dene aur stock bhi hai.</p>
+      <div class="row"><button class="btn" data-act="month-pdf" data-m="${ym}">PDF download karein</button>${canShareFile() ? `<button class="btn ghost" data-act="month-share" data-m="${ym}">PDF bhejein</button>` : ''}${waButton(RPT.summaryText(d), '', 'WhatsApp pe khulasa')}</div>`);
+  }
+  const pdfName = ym => `karobar-report-${ym}.pdf`;
+  function monthPdf(ym) {
+    try { return RPT.pdf(RPT.data(S(), ym)); } catch (e) { toast('PDF nahi ban saki. Dobara try karein.'); return null; }
+  }
+  function monthListCard() {
+    const s = S();
+    if (!s.list('entries').length) return '';
+    const all = s.list('entries'), cur = E.ymd().slice(0, 7);
+    return `<section class="card"><h3>Mahana reports (PDF)</h3><p class="empty">Har mahine ki poori report: maal kitna aaya, bikri, kharcha, bachat, udhaar aur wasooli.</p><ul class="list">${RPT.monthsWithData(s).slice(0, 24).map(ym => {
+      const t = E.totals(all, ym + '-01', ym + '-31');
+      return `<li><div class="grow"><b>${esc(RPT.monthName(ym))}</b><small>${ym === cur ? 'Chal raha hai · ' : ''}Bikri ${money(t.karobar)} · Bachat ${money(t.bachat)}</small></div><button class="btn small" data-act="month-open" data-m="${ym}">PDF</button></li>`;
+    }).join('')}</ul></section>`;
+  }
+  /* at the end of the month, and until it is looked at in the next one */
+  function monthCard() {
+    if (demo) return '';
+    const today = E.ymd(), cur = today.slice(0, 7), seen = real.s.settings.reportSeen || '';
+    const cands = Number(today.slice(8)) >= monthDays(cur) - 1 ? [cur, RPT.prevMonth(cur)] : [RPT.prevMonth(cur)];
+    const ym = cands.find(x => x > seen && hasEntries(real, x));
+    if (!ym) return '';
+    const t = E.totals(real.s.entries, ym + '-01', ym + '-31');
+    return `<section class="card"><b>${ym === cur ? `${esc(RPT.monthName(ym))} khatam hone wala hai` : `${esc(RPT.monthName(ym))} ki report tayyar hai`}</b><p class="empty" style="padding:2px 0 0">Bikri ${money(t.karobar)} · Maal aaya ${money(t.kharid + t.udhaar_liya)} · Bachat ${money(t.bachat)}</p>
+      <div class="row" style="margin-top:8px"><button class="btn small" data-act="month-open" data-m="${ym}">Report kholein (PDF)</button><button class="btn small ghost" data-act="month-x" data-m="${ym}">Baad mein</button></div></section>`;
   }
 
   /* ---------- register photo ---------- */
@@ -420,6 +674,22 @@
 
   /* ---------- assistant chat ---------- */
   let msgs = [], busy = false, abort = null;
+  const CHAT_LS = 'karobar-chat-v1';
+  /* the talk is kept on this phone (not in the cloud) so the assistant keeps its thread after a reload */
+  function saveChat() {
+    if (demo) return;
+    try {
+      const keep = msgs.filter(m => !m.pending).slice(-40).map(m => m.role === 'user' ? { role: 'user', content: m.content } : { role: 'assistant', content: m.content, undone: !!m.undone, saved: (m.saved || []).map(l => ({ text: l.text, err: !!l.err, query: !!l.query })) });
+      localStorage.setItem(CHAT_LS, JSON.stringify({ uid: cloud.uid || cachedUid, msgs: keep }));
+    } catch (e) { /* storage blocked or full */ }
+  }
+  function loadChat(uid) {
+    try {
+      const o = JSON.parse(localStorage.getItem(CHAT_LS) || 'null');
+      if (!o || (o.uid || '') !== (uid || '') || !Array.isArray(o.msgs)) return;
+      msgs = o.msgs.filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string').map(m => m.role === 'user' ? { role: 'user', content: m.content } : { role: 'assistant', content: m.content, saved: Array.isArray(m.saved) ? m.saved : [], journals: [], undone: !!m.undone, store: null });
+    } catch (e) { /* start fresh */ }
+  }
   const greeting = 'Ji, bataiye. Udhaar, wasooli, sale, kharcha, stock ya order, jo bhi ho seedha likh dein ya bol dein.';
   function renderChat() {
     const box = $('#msgs');
@@ -476,7 +746,7 @@
       }
     } else localReply(text, msg);
     msg.pending = false; busy = false; abort = null;
-    renderChat();
+    renderChat(); saveChat();
   }
 
   /* ---------- painting ---------- */
@@ -487,7 +757,7 @@
     el.lastElementChild.textContent = { loading: 'Khul raha hai', cloud: 'Mehfooz', saving: 'Save ho raha', local: 'Sirf is device mein', waiting: 'Internet ka intezar', readonly: 'Cloud save band', full: 'Jagah bhar gayi', demo: 'Demo' }[s];
   }
   function paintMode() {
-    $('#mode').textContent = (aiOn() ? 'AI on' : 'Built-in Roman Urdu engine') + (dictation || webSpeech ? '' : ' · Bolne ke liye keyboard ka mic dabayein');
+    $('#mode').textContent = (aiOn() ? 'AI on' : aiBlocked ? 'AI abhi available nahi · Built-in Roman Urdu engine chal raha hai' : 'Built-in Roman Urdu engine') + (dictation || webSpeech ? '' : ' · Bolne ke liye keyboard ka mic dabayein');
   }
   function paintNav() {
     const tabs = [['home', 'home', 'Aaj'], ['khata', 'book', 'Khata'], ['chat', 'mic', 'Bolo'], ['maal', 'box', 'Maal'], ['report', 'chart', 'Report']];
@@ -550,7 +820,7 @@
     d.todo({ text: 'Metro Traders ko call karna', due: today });
     demo = d; msgs = []; closeSheet(); go('home'); renderChat();
   }
-  function stopDemo() { demo = null; msgs = []; closeSheet(); go('home'); renderChat(); }
+  function stopDemo() { demo = null; msgs = []; loadChat(cloud.uid || cachedUid); closeSheet(); go('home'); renderChat(); }
 
   /* ---------- events ---------- */
   document.addEventListener('click', ev => {
@@ -588,7 +858,7 @@
     else if (act === 'backup') download(`karobar-backup-${E.ymd()}.json`, JSON.stringify({ app: 'karobar-ai', v: 1, state: s.s }));
     else if (act === 'restore') { if (demo) toast('Pehle demo band karein.'); else $('#restore').click(); }
     else if (act === 'wipe') openSheet(`${sheetHead('Sara data mitayein?')}<p>${demo ? 'Demo data band ho jayega.' : 'Tamam entries, stock, order aur kaam mit jayenge. Pehle backup file le lein.'}</p><div class="row"><button class="btn warn" data-act="wipe-yes">Haan, mitayein</button><button class="btn ghost" data-act="close">Nahi</button></div>`);
-    else if (act === 'wipe-yes') { if (demo) return stopDemo(); closeSheet(); for (const c of E.COLLS) for (const r of real.list(c)) real.remove(c, r.id); msgs = []; renderChat(); toast('Data mita diya'); }
+    else if (act === 'wipe-yes') { if (demo) return stopDemo(); closeSheet(); for (const c of E.COLLS) for (const r of real.list(c)) real.remove(c, r.id); msgs = []; renderChat(); saveChat(); toast('Data mita diya'); }
     else if (act === 'demo') startDemo();
     else if (act === 'demo-off') stopDemo();
     else if (act === 'toast-undo') { if (toastUndo) toastUndo.store.undo(toastUndo.journal); $('#toast').hidden = true; toastUndo = null; }
@@ -599,11 +869,28 @@
       const show = t => { ui.advice = t; const el = $('#advice'); if (el) el.textContent = t; };
       AI.advice(sample, s, from, to, label, show).then(show, e => show(e && e.code === 'rate_limited' ? 'AI ki limit aa gayi. Thori der baad try karein.' : 'Mashwara abhi nahi mil saka. Dobara try karein.')).finally(() => { b.disabled = false; render(); });
     } else if (act === 'mic') toggleMic();
+    else if (act === 'auth-mode') { authMode = authMode === 'login' ? 'signup' : 'login'; authScreen('', $('#a-email').value.trim()); }
+    else if (act === 'auth-forgot') authForgot();
+    else if (act === 'auth-guest') { setFlag(GUEST, true); hideAuth(); setStatus('local'); paintMode(); refresh(); }
+    else if (act === 'auth-open') { closeSheet(); authMode = 'login'; authScreen(); }
+    else if (act === 'logout') logoutSheet();
+    else if (act === 'logout-yes') logout();
+    else if (act === 'install') { const ev = installEv; if (ev) { ev.prompt(); ev.userChoice.catch(() => {}).finally(() => { installEv = null; refresh(); }); } }
+    else if (act === 'install-x') { setFlag(INSTALL_X, true); refresh(); }
+    else if (act === 'month-open') monthSheet(b.dataset.m);
+    else if (act === 'month-x') { markSeen(b.dataset.m); refresh(); }
+    else if (act === 'month-pdf') { const bytes = monthPdf(b.dataset.m); if (bytes) savePdf(bytes, pdfName(b.dataset.m)); }
+    else if (act === 'month-share') {
+      const bytes = monthPdf(b.dataset.m);
+      if (bytes) navigator.share({ files: [new File([bytes], pdfName(b.dataset.m), { type: 'application/pdf' })], title: RPT.monthName(b.dataset.m) + ' ki report' }).catch(e => { if (e && e.name !== 'AbortError') toast('Bhejna nahi ho saka. PDF download karke bhejein.'); });
+    }
   });
 
   document.addEventListener('submit', ev => {
     ev.preventDefault();
     const f = ev.target, s = S(), v = id => { const el = $('#' + id); return el ? el.value.trim() : ''; };
+    if (f.id === 'f-auth') return authSubmit();
+    if (f.id === 'f-pass') return passwordSave();
     try {
       if (f.id === 'composer') { if (busy) { if (abort) abort.abort(); return; } const t = v('say'); $('#say').value = ''; grow(); send(t); }
       else if (f.id === 'f-todo') { const t = v('todo-in'); if (!t) return; $('#todo-in').value = ''; s.todo({ text: t }); }
@@ -657,6 +944,10 @@
     if (ev.key === 'Enter' && !ev.shiftKey && ev.target.id === 'say') { ev.preventDefault(); if (!busy) $('#composer').requestSubmit(); }
   });
 
+  /* leaving the page (switching apps, closing, reloading) must never lose the last entry */
+  window.addEventListener('pagehide', saveLocal);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveLocal(); });
+
   /* ---------- start ---------- */
   $('#gear').innerHTML = icon('gear');
   $('#cam').innerHTML = icon('cam');
@@ -664,8 +955,17 @@
   $('#mic').dataset.act = 'mic';
   $('#suggest').innerHTML = ['Aaj ki report', 'Kis kis ka udhaar hai?', 'Kya mangwana hai?', 'Is mahine ki report', 'Dukaan ke liye mashwara do'].map(x => `<button type="button" data-act="say" data-text="${esc(x)}">${esc(x)}</button>`).join('');
   loadLocal();
+  if (!window.claude && (!webMode() || getFlag(GUEST))) loadChat(cachedUid);
+  const wantTab = new URLSearchParams(location.search).get('tab');
+  if (['home', 'khata', 'chat', 'maal', 'report'].includes(wantTab)) ui.tab = wantTab;
   render();
   renderChat();
   initCloud();
   initCapabilities();
+  /* installable and offline: only on the website over https (or localhost), never inside Claude */
+  if (!window.claude && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) toast('App ka naya version aa gaya. Band karke dobara kholein.'); });
+    navigator.serviceWorker.register('sw.js').catch(() => { /* the app works without it */ });
+  }
 })();

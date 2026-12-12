@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Karobar AI</title>
 <meta name="claude:search" content="Karobar AI is a shop assistant for small shopkeepers. Type or speak in Roman Urdu to record credit, repayments, sales, expenses and stock, then see daily and monthly reports. Green and white mobile app, a digital khata or ledger with bills and an order list.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#06391f">
+<link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Karobar AI">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
 <style>
 /* Karobar AI: light, sunlight-readable shop counter. Layout: header, one scrolling view, thumb nav; on wide screens a rail, the view and the assistant side by side. */
@@ -136,6 +143,20 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
 .toast{position:fixed;left:12px;right:12px;bottom:84px;margin:0 auto;max-width:460px;background:var(--ink);color:#fff;border-radius:14px;padding:11px 14px;display:flex;gap:12px;align-items:center;justify-content:space-between;z-index:30;font-size:14px;white-space:pre-line}
 .toast button{color:#8fe383;font-weight:700;flex:none}
 
+.auth{position:fixed;inset:0;z-index:25;background:var(--paper);overflow-y:auto;display:flex;justify-content:center;padding:24px 16px}
+.authbox{width:100%;max-width:400px;margin:auto 0;display:flex;flex-direction:column;gap:12px}
+.authbox h1{font:800 22px var(--display);margin:0;text-align:center;text-wrap:balance}
+.authbox form{display:flex;flex-direction:column;gap:10px}
+.authlogo{width:120px;height:120px;align-self:center;border-radius:50%}
+.authsub,.authbox small{color:var(--muted);text-align:center;font-size:14px}
+.authnote{background:var(--mint);border:1px solid #b9ddc0;border-radius:12px;padding:10px 12px;font-size:14px}
+.authnote.err{background:var(--dene-bg);border-color:#f2c3bf;color:var(--dene)}
+.authlinks{display:flex;flex-direction:column;align-items:center}
+.authlinks button{color:var(--green);font-weight:700;padding:10px 8px;min-height:44px}
+.install{display:flex;gap:12px;align-items:flex-start}
+.install>img{width:44px;height:44px;border-radius:10px;flex:none}
+.acct{overflow-wrap:anywhere}
+
 @media (min-width:1000px){
   .app{grid-template-columns:190px minmax(0,1fr) 390px}
   .top,.banner{grid-column:1/-1}
@@ -174,6 +195,7 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
   <nav class="nav" id="nav" aria-label="App ke hisse"></nav>
 </div>
 <div class="overlay" id="overlay" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+<div class="auth" id="auth" hidden></div>
 <div class="toast" id="toast" role="status" hidden></div>
 <input type="file" id="photo" accept="image/*" hidden>
 <input type="file" id="restore" accept="application/json,.json" hidden>
@@ -974,6 +996,620 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
 })();
 </script>
 <script>
+/* Web backend: login, cloud sync and the AI helper, all through Supabase.
+   Used only when the page runs on its own website. Inside Claude the page uses Claude's own storage and AI instead.
+   No libraries: plain fetch against the Supabase Auth, REST and Edge Function endpoints.
+   The key below is the public (publishable) key, made to be seen. Row level security keeps every shop's data private,
+   and the Claude API key never leaves the server. */
+const WEB = (() => {
+  'use strict';
+  const CFG = { url: 'https://vbtujlpltutoapvqdcsl.supabase.co', key: 'sb_publishable_hjGcH3FSt8A_RKkSjdGSUA_RZaOXLl6' };
+  const SK = 'karobar-session-v1';
+  const coded = (code, extra) => Object.assign(new Error(code), { code }, extra);
+  const enabled = () => !!(CFG.url && CFG.key);
+
+  /* ---------- session ---------- */
+  let session = null;
+  try {
+    session = JSON.parse(localStorage.getItem(SK) || 'null');
+    if (!session || !session.refresh_token || !session.user || !session.user.id) session = null;
+  } catch (e) { session = null; }
+  const subs = [];
+  const onEvent = f => { subs.push(f); };
+  const emit = ev => subs.forEach(f => { try { f(ev); } catch (e) { /* a listener must not break the others */ } });
+  function setSession(s) {
+    session = s;
+    try { if (s) localStorage.setItem(SK, JSON.stringify(s)); else localStorage.removeItem(SK); } catch (e) { /* storage blocked */ }
+  }
+  const user = () => (session ? session.user : null);
+  function fromAuth(d) {
+    if (!d || !d.access_token || !d.refresh_token || !d.user || !d.user.id) return null;
+    return { access_token: d.access_token, refresh_token: d.refresh_token, expires_at: d.expires_at || Math.floor(Date.now() / 1000) + (d.expires_in || 3600), user: { id: d.user.id, email: d.user.email || '' } };
+  }
+
+  async function http(path, { method = 'GET', body, token, headers, signal } = {}) {
+    let res;
+    try {
+      res = await fetch(CFG.url + path, {
+        method, signal,
+        headers: Object.assign({ apikey: CFG.key, 'Content-Type': 'application/json' }, token ? { Authorization: 'Bearer ' + token } : {}, headers),
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch (e) { throw coded(signal && signal.aborted ? 'cancelled' : 'offline'); }
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+    if (!res.ok) {
+      const d = data && typeof data === 'object' ? data : {};
+      throw coded(String(d.error_code || d.code || d.error || 'http_' + res.status), { status: res.status, detail: d.msg || d.message || d.error_description || '' });
+    }
+    return data;
+  }
+
+  let refreshing = null;
+  function refresh() {
+    if (!session) return Promise.resolve(null);
+    if (refreshing) return refreshing;
+    const rt = session.refresh_token;
+    refreshing = (async () => {
+      try {
+        const s = fromAuth(await http('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: rt } }));
+        if (!s) throw coded('bad_session', { status: 400 });
+        setSession(s);
+        return s;
+      } catch (e) {
+        /* a refused refresh token means the login is really over; a network error does not */
+        if (e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) { setSession(null); emit({ type: 'signedout' }); }
+        throw e;
+      } finally { refreshing = null; }
+    })();
+    return refreshing;
+  }
+  async function token() {
+    if (!session) return null;
+    if (session.expires_at - Date.now() / 1000 < 60) await refresh();
+    return session ? session.access_token : null;
+  }
+
+  /* ---------- login ---------- */
+  const back = () => encodeURIComponent(location.origin + location.pathname);
+  async function signUp(email, password) {
+    const s = fromAuth(await http('/auth/v1/signup?redirect_to=' + back(), { method: 'POST', body: { email, password } }));
+    if (s) { setSession(s); return { session: true }; }
+    return { session: false };
+  }
+  async function signIn(email, password) {
+    const s = fromAuth(await http('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password } }));
+    if (!s) throw coded('bad_session');
+    setSession(s);
+    return s;
+  }
+  const recover = email => http('/auth/v1/recover?redirect_to=' + back(), { method: 'POST', body: { email } });
+  async function setPassword(password) { await rest('/auth/v1/user', { method: 'PUT', body: { password } }); }
+  async function signOut() {
+    const t = session && session.access_token;
+    setSession(null);
+    if (t) { try { await http('/auth/v1/logout?scope=local', { method: 'POST', token: t }); } catch (e) { /* already signed out locally */ } }
+  }
+  /* the links in confirmation and reset emails come back as #access_token=... */
+  function takeHash() {
+    const h = location.hash.replace(/^#/, '');
+    if (!h || !/(^|&)(access_token|error)=/.test(h)) return null;
+    const p = new URLSearchParams(h);
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
+    if (p.get('error')) return { error: p.get('error_code') || p.get('error') };
+    const at = p.get('access_token'), rt = p.get('refresh_token');
+    if (!at || !rt) return null;
+    return { access_token: at, refresh_token: rt, type: p.get('type') || '', expires_at: Number(p.get('expires_at')) || Math.floor(Date.now() / 1000) + (Number(p.get('expires_in')) || 3600) };
+  }
+  async function adopt(h) {
+    const u = await http('/auth/v1/user', { token: h.access_token });
+    if (!u || !u.id) throw coded('bad_session');
+    setSession({ access_token: h.access_token, refresh_token: h.refresh_token, expires_at: h.expires_at, user: { id: u.id, email: u.email || '' } });
+    return h.type;
+  }
+
+  /* ---------- data ---------- */
+  async function rest(path, opts = {}) {
+    for (let i = 0; ; i++) {
+      const t = await token();
+      if (!t) throw coded('not_signed_in', { status: 401 });
+      try { return await http(path, Object.assign({}, opts, { token: t })); }
+      catch (e) { if (e.status === 401 && i === 0) { await refresh(); continue; } throw e; }
+    }
+  }
+  /* same error words the app already understands from Claude's storage */
+  function dbError(e) {
+    if (e.status === 413) return coded('quota_exceeded');
+    if (e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status)) return coded('invalid_argument');
+    return coded('unavailable');
+  }
+  /* rows changed after `since` (a timestamp the server gave us); no `since` means everything */
+  async function pull(since) {
+    const out = [];
+    try {
+      for (let off = 0; ; off += 500) {
+        const q = '/rest/v1/kdocs?select=key,body,updated_at&order=updated_at.asc,key.asc&limit=500&offset=' + off + (since ? '&updated_at=gt.' + encodeURIComponent(since) : '');
+        const rows = await rest(q);
+        if (!Array.isArray(rows)) throw coded('bad_rows');
+        out.push(...rows);
+        if (rows.length < 500) break;
+      }
+    } catch (e) { throw dbError(e); }
+    let latest = '';
+    for (const r of out) if (r.updated_at > latest) latest = r.updated_at;
+    return { rows: out, latest };
+  }
+  async function put(key, body) {
+    try {
+      await rest('/rest/v1/kdocs?on_conflict=user_id,key', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: { user_id: session.user.id, key, body } });
+    } catch (e) { throw dbError(e); }
+  }
+
+  /* ---------- AI: the same shape as Claude's `sample`, answered by the server ---------- */
+  const IMG_MAX = 1280;
+  function blobToBase64(blob) {
+    return new Promise((ok, no) => {
+      const r = new FileReader();
+      r.onload = () => ok(String(r.result).split(',')[1] || '');
+      r.onerror = () => no(coded('image_rejected'));
+      r.readAsDataURL(blob);
+    });
+  }
+  async function loadBitmap(file) {
+    if (window.createImageBitmap) { try { return await createImageBitmap(file); } catch (e) { /* try the slower way */ } }
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+      return img;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  /* photos from a phone camera are huge; a 1280px JPEG is plenty to read a register page */
+  async function imageBlock(file) {
+    try {
+      const bmp = await loadBitmap(file);
+      const w = bmp.naturalWidth || bmp.width, h = bmp.naturalHeight || bmp.height;
+      const k = Math.min(1, IMG_MAX / Math.max(w, h));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(bmp, 0, 0, c.width, c.height);
+      if (bmp.close) bmp.close();
+      const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.82));
+      if (!blob) throw coded('image_rejected');
+      return { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: await blobToBase64(blob) } };
+    } catch (e) { throw e && e.code ? e : coded('image_rejected'); }
+  }
+
+  async function callAI(payload, signal) {
+    for (let i = 0; i < 2; i++) {
+      let t = null;
+      try { t = await token(); } catch (e) { throw coded(e.code === 'offline' ? 'upstream_error' : 'not_granted'); }
+      if (!t) throw coded('not_granted');
+      let res;
+      try {
+        res = await fetch(CFG.url + '/functions/v1/ai', { method: 'POST', signal, headers: { apikey: CFG.key, Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      } catch (e) { throw coded(signal && signal.aborted ? 'cancelled' : 'upstream_error'); }
+      if (res.status === 401 && i === 0) { try { await refresh(); } catch (e) { throw coded('not_granted'); } continue; }
+      let d = null;
+      try { d = await res.json(); } catch (e) { d = null; }
+      if (res.ok && d && Array.isArray(d.content)) return d;
+      const why = d && d.error && d.error.code;
+      if (res.status === 401) throw coded('not_granted');
+      if (res.status === 429 || why === 'daily_limit' || why === 'rate_limited') throw coded('rate_limited');
+      if (res.status === 503 || why === 'not_configured') throw coded('sampling_disabled');
+      throw coded('upstream_error');
+    }
+    throw coded('upstream_error');
+  }
+
+  /* Is the AI set up on the server? An empty request is refused before it costs anything, but a missing key answers 503 first. */
+  async function aiReady() {
+    try {
+      const t = await token();
+      if (!t) return false;
+      const res = await fetch(CFG.url + '/functions/v1/ai', { method: 'POST', headers: { apikey: CFG.key, Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body: '{}' });
+      return res.status !== 503;
+    } catch (e) { return true; /* offline: the real call will say */ }
+  }
+
+  const MAX_ROUNDS = 5;
+  async function sample(input, opts = {}) {
+    const signal = opts.signal;
+    let messages = typeof input === 'string' ? [{ role: 'user', content: input }] : input.map(m => ({ role: m.role, content: m.content }));
+    const tools = (opts.tools || []).slice(0, 8);
+    const defs = tools.map(t => ({ name: t.name, description: t.description || t.name, input_schema: t.inputSchema || { type: 'object', properties: {} } }));
+    if (opts.images && opts.images.length) {
+      const blocks = [];
+      for (const f of opts.images.slice(0, 2)) blocks.push(await imageBlock(f));
+      const last = messages[messages.length - 1];
+      messages = messages.slice(0, -1).concat([{ role: 'user', content: [{ type: 'text', text: String(last.content) }].concat(blocks) }]);
+    }
+    const base = { tier: opts.modelTier === 'default' ? 'default' : 'quick' };
+    if (opts.maxTokens) base.max_tokens = opts.maxTokens;
+    let text = '';
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      const d = await callAI(Object.assign({ messages }, base, defs.length ? { tools: defs } : {}), signal);
+      const content = d.content.filter(b => b.type !== 'text' || b.text);
+      const say = content.filter(b => b.type === 'text').map(b => b.text).join('');
+      if (say) { text = say; if (opts.onText) opts.onText({ text }); }
+      const uses = content.filter(b => b.type === 'tool_use');
+      if (!uses.length || !tools.length) return { text, stopReason: d.stop_reason };
+      const results = [];
+      for (const u of uses) {
+        const tool = tools.find(x => x.name === u.name);
+        let out, bad = false;
+        try { out = tool ? await tool.execute(u.input || {}) : 'Ye tool maujood nahi.'; bad = !tool; }
+        catch (e) { out = 'NAHI HUA: ' + ((e && e.message) || 'kuch gadbad'); bad = true; }
+        const body = typeof out === 'string' ? out : JSON.stringify(out == null ? 'OK' : out);
+        const r = { type: 'tool_result', tool_use_id: u.id, content: body.slice(0, 25000) || 'OK' };
+        if (bad) r.is_error = true;
+        results.push(r);
+      }
+      messages = messages.concat([{ role: 'assistant', content }, { role: 'user', content: results }]);
+    }
+    return { text: text || 'Theek hai.', stopReason: 'max_rounds' };
+  }
+  function parseJson(t) {
+    const s = String(t || '').replace(/```(?:json)?/gi, '');
+    const a = s.search(/[[{]/);
+    if (a < 0) throw coded('upstream_error');
+    const end = s.lastIndexOf(s[a] === '[' ? ']' : '}');
+    try { return JSON.parse(s.slice(a, end + 1)); } catch (e) { throw coded('upstream_error'); }
+  }
+  sample.json = async (input, opts = {}) => parseJson((await sample(input, Object.assign({}, opts, { tools: undefined }))).text);
+  sample.limits = async () => ({ tools: { maxCount: 8 }, images: { maxCount: 2 } });
+
+  return { enabled, user, onEvent, signUp, signIn, signOut, recover, setPassword, takeHash, adopt, pull, put, sample, aiReady };
+})();
+</script>
+<script>
+/* Monthly report: the numbers for one month, and a PDF of them.
+   The PDF is written by hand (no libraries): A4, Helvetica, plain drawing commands.
+   Names with Urdu or Hindi letters cannot be drawn in Helvetica and show as "?", so names are best written in Roman. */
+const RPT = (() => {
+  'use strict';
+  const E = KE;
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const pad = n => String(n).padStart(2, '0');
+  const monthName = ym => MONTHS[Number(ym.slice(5, 7)) - 1] + ' ' + ym.slice(0, 4);
+  const prevMonth = ym => { let y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7)) - 1; if (m < 1) { m = 12; y--; } return y + '-' + pad(m); };
+  const lastDay = ym => new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0).getDate();
+  const dayLabel = d => Number(d.slice(8)) + ' ' + MONTHS[Number(d.slice(5, 7)) - 1].slice(0, 3);
+  const live = store => store.s.entries.filter(e => !e.del);
+
+  /* every month that has at least one entry, newest first (the running month is always included) */
+  function monthsWithData(store, today = E.ymd()) {
+    const set = new Set([today.slice(0, 7)]);
+    for (const e of live(store)) set.add(e.d.slice(0, 7));
+    return [...set].sort().reverse();
+  }
+
+  /* the month as numbers */
+  function data(store, ym, today = E.ymd()) {
+    const from = ym + '-01', n = lastDay(ym), to = ym + '-' + pad(n);
+    const all = live(store);
+    const mine = all.filter(e => e.d >= from && e.d <= to);
+    const t = E.totals(all, from, to);
+    const pm = prevMonth(ym);
+    const p = E.totals(all, pm + '-01', pm + '-31');
+    const perDay = new Array(n).fill(0);
+    for (const e of mine) if (e.type === 'sale' || e.type === 'udhaar') perDay[Number(e.d.slice(8)) - 1] = E.round(perDay[Number(e.d.slice(8)) - 1] + e.amount);
+    const best = perDay.reduce((bi, v, i) => (v > perDay[bi] ? i : bi), 0);
+    const elapsed = today.slice(0, 7) === ym ? Number(today.slice(8)) : today < from ? 0 : n;
+    const who = e => e.party || (e.lines && e.lines.length ? e.lines.map(l => l.name).join(', ') : e.item) || e.note || '';
+    const purchases = mine.filter(e => e.type === 'kharid' || e.type === 'udhaar_liya').sort((a, z) => a.d.localeCompare(z.d) || a.t - z.t)
+      .map(e => ({ d: e.d, who: who(e), kind: e.type === 'kharid' ? 'Naqad' : 'Udhaar', amount: e.amount }));
+    const groups = new Map();
+    for (const e of mine) {
+      if (e.type !== 'kharcha') continue;
+      const label = String(e.item || e.note || 'Kharcha').trim().replace(/\s+/g, ' ');
+      const k = label.toLowerCase();
+      const g = groups.get(k) || { label: label.charAt(0).toUpperCase() + label.slice(1), amount: 0, count: 0 };
+      g.amount = E.round(g.amount + e.amount); g.count++;
+      groups.set(k, g);
+    }
+    const expenses = [...groups.values()].sort((a, z) => z.amount - a.amount);
+    const bal = E.balances(all.filter(e => e.d <= to));
+    const products = store.list('products');
+    return {
+      ym, name: monthName(ym), from, to, days: n, elapsed, t, prev: p, prevName: monthName(pm),
+      perDay, best: { day: from.slice(0, 8) + pad(best + 1), v: perDay[best] },
+      salesDays: perDay.filter(v => v > 0).length, entries: mine.length,
+      purchases, expenses,
+      top: E.topItems(all, from, to, 10),
+      cust: bal.cust.filter(x => x.bal > 0), sup: bal.sup.filter(x => x.bal > 0), lene: bal.lene, dene: bal.dene,
+      low: E.lowStock(products).map(x => x.name), orders: store.list('orders').filter(o => !o.done).map(o => o.name + (o.qty ? ` ${o.qty} ${o.unit}`.trimEnd() : '')),
+      shop: store.s.settings.shop || '', owner: store.s.settings.owner || '',
+    };
+  }
+
+  const pct = (cur, old) => { const v = Math.round((cur - old) / Math.abs(old) * 100); return v === 0 ? 'barabar' : Math.abs(v) + '% ' + (v > 0 ? 'zyada' : 'kam'); };
+
+  /* the short version for a chat message */
+  function summaryText(d) {
+    const m = E.money, t = d.t;
+    return [
+      (d.shop ? d.shop + ' - ' : '') + 'Mahana report: ' + d.name,
+      'Kul bikri: ' + m(t.karobar) + ' (naqad ' + m(t.sale) + ', udhaar ' + m(t.udhaar) + ')',
+      'Maal aaya: ' + m(t.kharid + t.udhaar_liya) + ' (naqad ' + m(t.kharid) + ', udhaar ' + m(t.udhaar_liya) + ')',
+      'Kharcha: ' + m(t.kharcha),
+      'Wasooli: ' + m(t.wasooli),
+      'Andazan bachat: ' + m(t.bachat),
+      'Galla (naqad aaya - gaya): ' + m(t.galla),
+      'Mahine ke aakhir mein lene hain: ' + m(d.lene) + ' | dene hain: ' + m(d.dene),
+    ].join('\n');
+  }
+
+  /* ---------- the PDF ---------- */
+  const W = {
+    r: [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584],
+    b: [278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,556,556,778,556,556,500,389,280,389,584],
+  };
+  const COL = {
+    ink: [0.027, 0.145, 0.102], forest: [0.024, 0.224, 0.122], green: [0.059, 0.478, 0.216], leaf: [0.275, 0.741, 0.235],
+    muted: [0.337, 0.412, 0.369], line: [0.851, 0.898, 0.855], mint: [0.902, 0.953, 0.91], paper: [0.953, 0.969, 0.953],
+    lene: [0.631, 0.302, 0.024], dene: [0.702, 0.149, 0.118], white: [1, 1, 1], pale: [0.749, 0.89, 0.776],
+  };
+
+  function pdf(d, now = new Date()) {
+    const PW = 595, PH = 842, M = 40, CW = PW - 2 * M, FOOT = 46;
+    const m = E.money, t = d.t;
+    let lost = false;
+    const pages = [];
+    let ops = null, y = 0;
+
+    const clean = s => String(s == null ? '' : s)
+      .replace(/₨/g, 'Rs').replace(/[‐-―−]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, '...')
+      .replace(/\s+/g, ' ').replace(/[^\x20-\x7e]/g, () => { lost = true; return '?'; });
+    const esc = s => s.replace(/[\\()]/g, c => '\\' + c);
+    const num = n => (Math.round(n * 100) / 100).toString();
+    const rgb = c => c.map(n => n.toFixed(3)).join(' ');
+    const width = (s, size, bold) => { let w = 0; const tab = bold ? W.b : W.r; for (let i = 0; i < s.length; i++) w += tab[s.charCodeAt(i) - 32] || 556; return w * size / 1000; };
+    const fit = (s, size, bold, max) => {
+      s = clean(s);
+      if (width(s, size, bold) <= max) return s;
+      while (s.length > 1 && width(s + '...', size, bold) > max) s = s.slice(0, -1);
+      return s.trimEnd() + '...';
+    };
+    const wrap = (s, size, bold, max) => {
+      const lines = []; let cur = '';
+      for (const word of clean(s).split(' ')) {
+        const next = cur ? cur + ' ' + word : word;
+        if (cur && width(next, size, bold) > max) { lines.push(cur); cur = word; } else cur = next;
+      }
+      if (cur) lines.push(cur);
+      return lines;
+    };
+    const text = (x, yy, s, size, o = {}) => {
+      s = clean(s);
+      const w = width(s, size, o.bold);
+      const px = o.align === 'right' ? x - w : o.align === 'center' ? x - w / 2 : x;
+      ops.push(`BT /${o.bold ? 'F2' : 'F1'} ${size} Tf ${rgb(o.color || COL.ink)} rg ${num(px)} ${num(PH - yy)} Td (${esc(s)}) Tj ET`);
+    };
+    const rect = (x, yy, w, h, c) => ops.push(`${rgb(c)} rg ${num(x)} ${num(PH - yy - h)} ${num(w)} ${num(h)} re f`);
+    const frame = (x, yy, w, h, c) => ops.push(`${rgb(c)} RG 0.8 w ${num(x)} ${num(PH - yy - h)} ${num(w)} ${num(h)} re S`);
+    const hline = (x1, x2, yy, c = COL.line, wd = 0.6) => ops.push(`${rgb(c)} RG ${wd} w ${num(x1)} ${num(PH - yy)} m ${num(x2)} ${num(PH - yy)} l S`);
+
+    const newPage = first => {
+      ops = []; pages.push(ops); y = M;
+      if (!first) {
+        text(M, 30, (d.shop ? d.shop + ' | ' : '') + 'Mahana report | ' + d.name, 9, { color: COL.muted });
+        hline(M, PW - M, 38); y = 56;
+      }
+    };
+    const ensure = h => { if (y + h > PH - FOOT) newPage(false); };
+    const heading = (s, h = 0) => { ensure(60 + h); text(M, y + 12, s, 13, { bold: true }); y += 22; };
+    const money0 = v => (Math.abs(v) < 0.005 ? 'Rs 0' : m(v));
+    const tone = v => (v < 0 ? COL.dene : COL.ink);
+
+    /* page 1: header band */
+    newPage(true);
+    rect(0, 0, PW, 96, COL.forest); rect(0, 96, PW, 4, COL.leaf);
+    text(M, 36, 'MAHANA REPORT', 11, { bold: true, color: COL.pale });
+    text(M, 70, d.name, 28, { bold: true, color: COL.white });
+    text(PW - M, 42, d.shop || 'Meri dukaan', 14, { bold: true, color: COL.white, align: 'right' });
+    text(PW - M, 62, [d.owner, 'Karobar AI'].filter(Boolean).join(' | '), 10, { color: COL.pale, align: 'right' });
+    y = 122;
+
+    /* six headline tiles */
+    const tiles = [
+      ['Kul bikri', t.karobar, 'Naqad ' + money0(t.sale) + ' | Udhaar ' + money0(t.udhaar), COL.ink],
+      ['Maal aaya', t.kharid + t.udhaar_liya, 'Naqad ' + money0(t.kharid) + ' | Udhaar ' + money0(t.udhaar_liya), COL.ink],
+      ['Kharcha', t.kharcha, d.expenses.length + ' qisam ke kharche', COL.ink],
+      ['Wasooli', t.wasooli, 'Udhaar wapas aaya', COL.green],
+      ['Andazan bachat', t.bachat, 'bikri - maal - kharcha', t.bachat < 0 ? COL.dene : COL.green],
+      ['Galla (naqad)', t.galla, 'aaya ' + money0(t.cashIn) + ' | gaya ' + money0(t.cashOut), tone(t.galla)],
+    ];
+    const tw = (CW - 20) / 3, th = 64;
+    tiles.forEach(([label, v, sub, c], i) => {
+      const x = M + (i % 3) * (tw + 10), yy = y + Math.floor(i / 3) * (th + 10);
+      rect(x, yy, tw, th, COL.paper); frame(x, yy, tw, th, COL.line);
+      text(x + 10, yy + 16, label, 9, { color: COL.muted, bold: true });
+      text(x + 10, yy + 40, fit(money0(v), 17, true, tw - 20), 17, { bold: true, color: c });
+      text(x + 10, yy + 55, fit(sub, 7.5, false, tw - 20), 7.5, { color: COL.muted });
+    });
+    y += 2 * th + 10 + 20;
+
+    /* a few plain sentences */
+    const notes = [];
+    if (d.prev.karobar > 0) notes.push(`${d.prevName} ke muqable: bikri ${pct(t.karobar, d.prev.karobar)} (${m(d.prev.karobar)} se ${m(t.karobar)})` + (d.prev.bachat ? `, bachat ${t.bachat >= d.prev.bachat ? 'behtar' : 'kam'} (${m(d.prev.bachat)} se ${m(t.bachat)}).` : '.'));
+    if (d.entries) notes.push(`Is mahine ${d.entries} entries likhi gayin, ${d.salesDays} din bikri hui` + (d.elapsed > 0 && t.karobar ? `, roz ki ausat bikri ${m(Math.round(t.karobar / d.elapsed))}.` : '.'));
+    if (d.best.v > 0) notes.push(`Sab se acha din ${dayLabel(d.best.day)} raha: ${m(d.best.v)} ki bikri.`);
+    for (const line of notes) for (const [i, w] of wrap(line, 10, false, CW - 12).entries()) { ensure(16); if (i === 0) rect(M, y + 4, 4, 4, COL.leaf); text(M + 12, y + 11, w, 10); y += 15; }
+    y += 8;
+
+    /* the whole account, line by line */
+    heading('Hisaab ki tafseel');
+    const rows = [
+      ['Naqad sale', t.sale], ['Udhaar diya (bikri)', t.udhaar], ['Kul bikri', t.karobar, 'sum'],
+      ['Wasooli (udhaar wapas aaya)', t.wasooli],
+      ['Maal kharida (naqad)', t.kharid], ['Udhaar maal liya', t.udhaar_liya], ['Kul maal aaya', t.kharid + t.udhaar_liya, 'sum'],
+      ['Supplier ko adaigi', t.adaigi], ['Kharcha', t.kharcha],
+      ['Galla (naqad aaya - naqad gaya)', t.galla, 'sum'], ['Andazan bachat', t.bachat, 'sum'],
+    ];
+    for (const [label, v, kind] of rows) {
+      ensure(20);
+      if (kind) { rect(M, y, CW, 19, COL.mint); }
+      text(M + 8, y + 13, label, 10, { bold: !!kind });
+      text(PW - M - 8, y + 13, money0(v), 10, { bold: true, align: 'right', color: kind && v < 0 ? COL.dene : COL.ink });
+      hline(M, PW - M, y + 19); y += 19;
+    }
+    y += 16;
+
+    /* a bar for every day */
+    ensure(200);
+    heading('Roz ki bikri (naqad + udhaar)');
+    const ch = 110, max = Math.max(...d.perDay, 0);
+    if (!max) { text(M, y + 12, 'Is mahine bikri ki entry nahi hai.', 10, { color: COL.muted }); y += 26; }
+    else {
+      const bw = CW / d.days, top = y + 16;
+      text(M, y + 8, 'Sab se bara din: ' + m(max) + ' (gehra hara bar)', 8, { color: COL.muted });
+      for (let i = 0; i < d.days; i++) {
+        const v = d.perDay[i];
+        if (v <= 0) continue;
+        const bh = Math.max(1.5, v / max * ch);
+        rect(M + i * bw + 1, top + ch - bh, Math.max(1, bw - 2), bh, i + 1 === Number(d.best.day.slice(8)) ? COL.green : COL.leaf);
+      }
+      hline(M, PW - M, top + ch, COL.muted, 0.8);
+      for (const day of [1, 5, 10, 15, 20, 25, d.days]) if (day <= d.days && (day === d.days || d.days - day > 2)) text(M + (day - 0.5) * bw, top + ch + 12, String(day), 8, { align: 'center', color: COL.muted });
+      y = top + ch + 30;
+    }
+
+    /* goods that came in */
+    heading('Maal jo aaya', 40);
+    if (!d.purchases.length) { text(M, y + 12, 'Is mahine maal kharidne ki entry nahi likhi gayi.', 10, { color: COL.muted }); y += 24; }
+    else {
+      const head = () => { rect(M, y, CW, 18, COL.forest); text(M + 8, y + 12, 'Tareekh', 8.5, { bold: true, color: COL.white }); text(M + 70, y + 12, 'Kis se / kya', 8.5, { bold: true, color: COL.white }); text(M + 360, y + 12, 'Qisam', 8.5, { bold: true, color: COL.white }); text(PW - M - 8, y + 12, 'Raqam', 8.5, { bold: true, color: COL.white, align: 'right' }); y += 18; };
+      head();
+      const show = d.purchases.slice(0, 60);
+      for (const r of show) {
+        if (y + 17 > PH - FOOT) { newPage(false); head(); }
+        text(M + 8, y + 12, dayLabel(r.d), 9); text(M + 70, y + 12, fit(r.who || '-', 9, false, 280), 9); text(M + 360, y + 12, r.kind, 9, { color: r.kind === 'Udhaar' ? COL.lene : COL.ink }); text(PW - M - 8, y + 12, m(r.amount), 9, { align: 'right', bold: true });
+        hline(M, PW - M, y + 17); y += 17;
+      }
+      ensure(20);
+      if (d.purchases.length > show.length) { text(M + 8, y + 13, `...aur ${d.purchases.length - show.length} entries (poori list Excel CSV mein)`, 9, { color: COL.muted }); y += 18; }
+      rect(M, y, CW, 19, COL.mint); text(M + 8, y + 13, 'Kul maal aaya', 10, { bold: true }); text(PW - M - 8, y + 13, m(t.kharid + t.udhaar_liya), 10, { bold: true, align: 'right' }); y += 19;
+    }
+    y += 16;
+
+    /* where the money went */
+    heading('Kharcha kahan hua', 40);
+    if (!d.expenses.length) { text(M, y + 12, 'Is mahine kharcha nahi likha gaya.', 10, { color: COL.muted }); y += 24; }
+    else {
+      const top = d.expenses.slice(0, 12), rest = d.expenses.slice(12);
+      const lines = top.map(x => [x.label, x.amount, x.count]);
+      if (rest.length) lines.push(['Baqi ' + rest.length + ' qisam', E.round(rest.reduce((a, x) => a + x.amount, 0)), rest.reduce((a, x) => a + x.count, 0)]);
+      for (const [label, v, c] of lines) {
+        ensure(20);
+        const share = t.kharcha ? v / t.kharcha : 0;
+        text(M + 8, y + 13, fit(label, 10, false, 200), 10);
+        rect(M + 220, y + 6, 150 * share, 8, COL.leaf);
+        text(M + 380, y + 13, Math.round(share * 100) + '%  (' + c + (c === 1 ? ' baar)' : ' baar)'), 8.5, { color: COL.muted });
+        text(PW - M - 8, y + 13, m(v), 10, { bold: true, align: 'right' });
+        hline(M, PW - M, y + 19); y += 19;
+      }
+    }
+    y += 16;
+
+    /* what sold best */
+    if (d.top.length) {
+      heading('Zyada bikne wali cheezen', 40);
+      d.top.forEach((x, i) => {
+        ensure(20);
+        text(M + 8, y + 13, (i + 1) + '.', 10, { color: COL.muted }); text(M + 28, y + 13, fit(x.name, 10, false, 330), 10); text(PW - M - 8, y + 13, x.qty + (x.unit ? ' ' + x.unit : ''), 10, { bold: true, align: 'right' });
+        hline(M, PW - M, y + 19); y += 19;
+      });
+      y += 16;
+    }
+
+    /* who owes whom at the end of the month */
+    heading('Lene hain (mahine ke aakhir mein)', 40);
+    if (!d.cust.length) { text(M, y + 12, 'Kisi grahak ka udhaar baqi nahi.', 10, { color: COL.muted }); y += 24; }
+    else {
+      for (const x of d.cust.slice(0, 15)) {
+        ensure(20);
+        text(M + 8, y + 13, fit(x.name, 10, false, 260), 10); text(M + 300, y + 13, x.last ? 'aakhri len-den ' + dayLabel(x.last) : '', 8.5, { color: COL.muted }); text(PW - M - 8, y + 13, m(x.bal), 10, { bold: true, align: 'right', color: COL.lene });
+        hline(M, PW - M, y + 19); y += 19;
+      }
+      ensure(20);
+      if (d.cust.length > 15) { text(M + 8, y + 13, `...aur ${d.cust.length - 15} grahak`, 9, { color: COL.muted }); y += 18; }
+      rect(M, y, CW, 19, COL.mint); text(M + 8, y + 13, 'Kul lene hain', 10, { bold: true }); text(PW - M - 8, y + 13, m(d.lene), 10, { bold: true, align: 'right', color: COL.lene }); y += 19;
+    }
+    y += 16;
+    heading('Dene hain (suppliers ko)', 40);
+    if (!d.sup.length) { text(M, y + 12, 'Kisi supplier ka paisa baqi nahi.', 10, { color: COL.muted }); y += 24; }
+    else {
+      for (const x of d.sup.slice(0, 10)) {
+        ensure(20);
+        text(M + 8, y + 13, fit(x.name, 10, false, 260), 10); text(PW - M - 8, y + 13, m(x.bal), 10, { bold: true, align: 'right', color: COL.dene });
+        hline(M, PW - M, y + 19); y += 19;
+      }
+      ensure(20);
+      rect(M, y, CW, 19, COL.mint); text(M + 8, y + 13, 'Kul dene hain', 10, { bold: true }); text(PW - M - 8, y + 13, m(d.dene), 10, { bold: true, align: 'right', color: COL.dene }); y += 19;
+    }
+    y += 16;
+
+    /* stock and orders as they stand when the report is made */
+    const stamp = `${now.getDate()} ${MONTHS[now.getMonth()].slice(0, 3)} ${now.getFullYear()}`;
+    heading('Stock aur order (' + stamp + ' ki halat)', 60);
+    for (const [label, list, empty] of [['Kam ya khatam stock', d.low, 'Koi cheez kam nahi.'], ['Mangwana hai', d.orders, 'Order list khali hai.']]) {
+      const body = list.length ? list.join(', ') : empty;
+      const lines = wrap(body, 10, false, CW - 16);
+      ensure(16 + lines.length * 14);
+      text(M + 8, y + 12, label, 10, { bold: true, color: COL.green }); y += 17;
+      for (const l of lines) { ensure(14); text(M + 8, y + 10, l, 10, { color: list.length ? COL.ink : COL.muted }); y += 14; }
+      y += 8;
+    }
+
+    /* how to read it */
+    y += 4;
+    const fine = ['Bachat ka andaza: kul bikri (naqad aur udhaar) minus kharida hua maal (naqad aur udhaar) minus kharcha. Bacha hua stock aur maal ki asli lagat alag se shamil nahi, isliye ye andaza hai, tax ya account ka hisaab nahi.', 'Galla sirf naqad ka hisaab hai: sale aur wasooli minus kharcha, naqad maal aur supplier ko adaigi.'];
+    if (lost) fine.push('Kuch naam Urdu ya Hindi huroof mein hain, wo PDF mein "?" dikhte hain. Naam Roman mein likhein.');
+    const fineLines = fine.flatMap(f => wrap(f, 8.5, false, CW - 16));
+    ensure(14 + fineLines.length * 12);
+    for (const l of fineLines) { text(M + 8, y + 9, l, 8.5, { color: COL.muted }); y += 12; }
+
+    /* footers, now that the page count is known */
+    const total = pages.length;
+    pages.forEach((p, i) => {
+      ops = p;
+      hline(M, PW - M, PH - 34);
+      text(M, PH - 22, 'Karobar AI' + (d.shop ? ' | ' + d.shop : '') + ' | banai gayi ' + stamp, 8, { color: COL.muted });
+      text(PW - M, PH - 22, 'Safha ' + (i + 1) + ' / ' + total, 8, { color: COL.muted, align: 'right' });
+    });
+
+    /* assemble the file */
+    let out = '%PDF-1.4\n%âãÏÓ\n';
+    const offs = [];
+    const add = body => { offs.push(out.length); out += `${offs.length} 0 obj\n${body}\nendobj\n`; };
+    const kids = pages.map((_, i) => `${6 + 2 * i} 0 R`).join(' ');
+    add('<< /Type /Catalog /Pages 2 0 R >>');
+    add(`<< /Type /Pages /Kids [${kids}] /Count ${total} >>`);
+    add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+    add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+    add(`<< /Title (${esc(clean('Karobar AI report ' + d.name))}) /Producer (Karobar AI) /CreationDate (D:${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}${pad(now.getHours())}${pad(now.getMinutes())}00) >>`);
+    pages.forEach((p, i) => {
+      const body = p.join('\n');
+      add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${7 + 2 * i} 0 R >>`);
+      add(`<< /Length ${body.length} >>\nstream\n${body}\nendstream`);
+    });
+    const xref = out.length;
+    out += `xref\n0 ${offs.length + 1}\n0000000000 65535 f \n` + offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+    out += `trailer\n<< /Size ${offs.length + 1} /Root 1 0 R /Info 5 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    const bytes = new Uint8Array(out.length);
+    for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 255;
+    return bytes;
+  }
+
+  return { MONTHS, monthName, prevMonth, monthsWithData, data, summaryText, pdf };
+})();
+if (typeof module !== 'undefined') module.exports = RPT;
+</script>
+<script>
 (() => {
   'use strict';
   const E = KE;
@@ -1049,19 +1685,28 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
     if (ok) setStatus('cloud');
   }
 
-  /* anything saved on this device that the cloud does not have yet */
-  function markMissing(remote) {
+  /* anything saved on this device that the cloud does not have yet.
+     `partial` means `remote` holds only the documents that changed, so other documents are left alone. */
+  function markMissing(remote, partial) {
     for (const c of E.COLLS) for (const r of real.s[c]) {
-      const key = E.docKey(c, r), body = remote.get(key);
+      const key = E.docKey(c, r);
+      if (partial && !remote.has(key)) continue;
+      const body = remote.get(key);
       const there = body && (body.items || []).find(x => x.id === r.id);
       if (!there || (there.m || 0) < r.m) dirty.add(key);
     }
+    if (partial && !remote.has('settings')) return;
     const st = remote.get('settings');
     if (real.s.settings.m && (!st || (st.m || 0) < real.s.settings.m)) dirty.add('settings');
   }
 
-  async function initCloud() {
-    if (!window.claude) { setStatus('local'); return; }
+  function initCloud() {
+    if (window.claude) return initClaudeCloud();
+    if (webMode()) return initWebStart();
+    setStatus('local');
+  }
+
+  async function initClaudeCloud() {
     try {
       const [db, user] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
       const id = db && user ? await user.id() : null;
@@ -1081,6 +1726,193 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
         if (changed) { saveLocal(); refresh(); }
       }, () => { clearTimeout(slow); setStatus('local'); });
     } catch (e) { setStatus('local'); }
+  }
+
+  /* ---------- web account: login, sync and install (website only, never inside Claude) ---------- */
+  const webMode = () => !window.claude && typeof WEB !== 'undefined' && WEB.enabled();
+  const GUEST = 'karobar-guest', INSTALL_X = 'karobar-install-x';
+  const getFlag = k => { try { return localStorage.getItem(k) === '1'; } catch (e) { return false; } };
+  const setFlag = (k, on) => { try { if (on) localStorage.setItem(k, '1'); else localStorage.removeItem(k); } catch (e) { /* storage blocked */ } };
+  const AUTH_TEXT = {
+    invalid_credentials: 'Email ya password galat hai.',
+    email_not_confirmed: 'Pehle email mein bheja gaya link kholein, phir login karein.',
+    user_already_exists: 'Ye email pehle se registered hai. Login karein.',
+    weak_password: 'Password kamzor hai. Zyada lamba rakhein, harf aur number milakar.',
+    over_email_send_rate_limit: 'Bohat email ho gayi hain. Thori der baad try karein.',
+    over_request_rate_limit: 'Bohat koshishein ho gayi. Thori der baad try karein.',
+    signup_disabled: 'Naye account abhi band hain.',
+    validation_failed: 'Email ya password sahi nahi likha.',
+    otp_expired: 'Link purana ho gaya. Dobara bhejein.',
+    access_denied: 'Link kaam nahi kiya. Dobara bhejein.',
+    same_password: 'Naya password purane se alag rakhein.',
+    offline: 'Internet nahi chal raha. Check karke dobara try karein.',
+  };
+  const authText = code => AUTH_TEXT[code] || 'Kuch gadbad hui. Dobara try karein.';
+
+  let authMode = 'login';
+  function authNote(msg, bad = true) {
+    const n = $('#a-note');
+    if (!n) return;
+    n.textContent = msg || ''; n.className = 'authnote' + (bad ? ' err' : ''); n.hidden = !msg;
+  }
+  function authScreen(note, email, bad) {
+    const signup = authMode === 'signup';
+    $('#auth').innerHTML = `<div class="authbox">
+      <img class="authlogo" src="logo.png" alt="Karobar AI">
+      <h1>${signup ? 'Naya account banayein' : 'Karobar AI mein login'}</h1>
+      <p class="authsub">Apna hisaab har phone par mehfooz rakhein.</p>
+      <p id="a-note" class="authnote" role="status" hidden></p>
+      <form id="f-auth" novalidate>
+        <label class="field">Email<input id="a-email" type="email" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false"></label>
+        <label class="field">Password<input id="a-pass" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}"></label>
+        <button class="btn" id="a-go">${signup ? 'Account banayein' : 'Login'}</button>
+      </form>
+      <div class="authlinks">
+        <button type="button" data-act="auth-mode">${signup ? 'Pehle se account hai? Login karein' : 'Naya account banayein'}</button>
+        ${signup ? '' : '<button type="button" data-act="auth-forgot">Password bhool gaye?</button>'}
+        <button type="button" data-act="auth-guest">Bina login ke try karein</button>
+      </div>
+      <small>Bina login ke data sirf is phone mein rehta hai aur AI nahi chalta.</small></div>`;
+    $('#auth').hidden = false; $('#app').inert = true;
+    if (email) $('#a-email').value = email;
+    authNote(note, bad !== false);
+  }
+  function hideAuth() { $('#auth').hidden = true; $('#auth').innerHTML = ''; $('#app').inert = false; }
+
+  async function authSubmit() {
+    const email = $('#a-email').value.trim(), pass = $('#a-pass').value;
+    if (!/^\S+@\S+\.\S+$/.test(email)) return authNote('Sahi email likhein.');
+    if (pass.length < 8) return authNote('Password kam az kam 8 huroof ka rakhein.');
+    const btn = $('#a-go');
+    btn.disabled = true; authNote('');
+    try {
+      if (authMode === 'signup') {
+        const r = await WEB.signUp(email, pass);
+        if (!r.session) { authMode = 'login'; return authScreen('Aap ke email par link bheja hai. Link kholein, phir yahan login karein. Email na aaye to spam dekhein. Agar ye email pehle se registered hai to seedha login karein.', email, false); }
+      } else await WEB.signIn(email, pass);
+      startAccount();
+    } catch (e) {
+      btn.disabled = false;
+      authNote(authText(e.code));
+    }
+  }
+  async function authForgot() {
+    const email = $('#a-email').value.trim();
+    if (!/^\S+@\S+\.\S+$/.test(email)) return authNote('Pehle upar apna email likhein, phir "Password bhool gaye" dabayein.');
+    try { await WEB.recover(email); authNote('Agar ye email registered hai to password badalne ka link bhej diya gaya hai.', false); }
+    catch (e) { authNote(authText(e.code)); }
+  }
+  function passwordSheet() {
+    openSheet(`${sheetHead('Naya password')}<form id="f-pass" style="display:flex;flex-direction:column;gap:10px"><label class="field">Naya password (kam az kam 8 huroof)<input id="p-new" type="password" autocomplete="new-password"></label><button class="btn">Password badlein</button></form>`);
+  }
+  async function passwordSave() {
+    const p = $('#p-new').value;
+    if (p.length < 8) return toast('Password kam az kam 8 huroof ka rakhein.');
+    try { await WEB.setPassword(p); closeSheet(); toast('Password badal gaya'); }
+    catch (e) { toast(authText(e.code)); }
+  }
+
+  let lastSeen = '', pollTimer = 0, pulling = false;
+  const shiftBack = ts => { const t = Date.parse(String(ts).replace(/(\.\d{3})\d+/, '$1')); return Number.isFinite(t) ? new Date(t - 5000).toISOString() : ''; };
+  function startAccount() {
+    const u = WEB.user();
+    if (!u) return authScreen();
+    hideAuth(); setFlag(GUEST, false);
+    if (cachedUid && cachedUid !== u.id) { real.s = E.emptyState(); dirty.clear(); msgs = []; renderChat(); }
+    cachedUid = u.id; cloud.uid = u.id; cloud.ready = false; lastSeen = '';
+    cloud.col = { doc: key => ({ set: body => WEB.put(key, body) }) };
+    sample = WEB.sample; canImage = true; aiBlocked = false;
+    loadChat(u.id); renderChat();
+    saveLocal(); setStatus('loading'); paintMode(); refresh();
+    WEB.aiReady().then(ok => { if (!ok && cloud.uid === u.id) { aiBlocked = true; paintMode(); refresh(); } });
+    syncNow();
+    clearInterval(pollTimer);
+    pollTimer = setInterval(() => { if (!document.hidden) syncNow(); }, 30000);
+  }
+  /* Supabase gives no push to this plain client, so every 30 seconds (and when the app comes back) we ask what changed.
+     Records merge newest-wins, so two phones can write at once; a document one phone overwrote is rewritten by the other. */
+  async function syncNow() {
+    if (!cloud.uid || pulling) return;
+    pulling = true;
+    const first = !cloud.ready;
+    const slow = first ? setTimeout(() => setStatus('waiting'), 10000) : 0;
+    try {
+      const { rows, latest } = await WEB.pull(first ? '' : lastSeen);
+      clearTimeout(slow);
+      if (!cloud.uid) return;
+      const remote = new Map();
+      let changed = false;
+      for (const r of rows) { remote.set(r.key, r.body); if (E.absorb(real.s, r.key, JSON.parse(JSON.stringify(r.body)))) changed = true; }
+      if (latest) lastSeen = shiftBack(latest);
+      markMissing(remote, !first);
+      cloud.ready = true;
+      if (changed) { saveLocal(); refresh(); }
+      if (dirty.size) { clearTimeout(flushTimer); flushTimer = setTimeout(flush, 300); }
+      else if (!cloud.busy) setStatus('cloud');
+    } catch (e) {
+      clearTimeout(slow);
+      if (cloud.uid) { setStatus('waiting'); if (first) setTimeout(syncNow, 6000); }
+    } finally { pulling = false; }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && cloud.uid) syncNow(); });
+  window.addEventListener('online', () => { if (cloud.uid) { syncNow(); clearTimeout(flushTimer); flushTimer = setTimeout(flush, 500); } });
+
+  /* the login ended somewhere else or was revoked: keep this phone's data so nothing is lost */
+  function onSignedOut() {
+    clearInterval(pollTimer);
+    cloud.uid = ''; cloud.col = null; cloud.ready = false; sample = null;
+    setStatus('local'); paintMode();
+    authMode = 'login';
+    authScreen('Aap ka login khatam ho gaya. Dobara login karein, aap ka data mehfooz hai.', '', false);
+  }
+  function logoutSheet() {
+    const unsynced = dirty.size > 0 || cloud.status === 'waiting' || cloud.status === 'saving';
+    openSheet(`${sheetHead('Logout karein?')}<p>${unsynced ? 'Kuch naye changes abhi cloud mein save nahi hue, logout se wo mit sakte hain. Pehle internet par aa kar "Mehfooz" likha aane dein.' : 'Is phone se aap ka data hat jayega. Dobara login karne par cloud se wapas aa jayega.'}</p><div class="row"><button class="btn warn" data-act="logout-yes">Logout</button><button class="btn ghost" data-act="close">Nahi</button></div>`);
+  }
+  async function logout() {
+    if (abort) abort.abort();
+    clearTimeout(saveTimer); clearTimeout(flushTimer); clearInterval(pollTimer);
+    cloud.uid = ''; cloud.col = null; cloud.ready = false; lastSeen = '';
+    real.s = E.emptyState(); dirty.clear(); cachedUid = ''; msgs = []; demo = null; sample = null;
+    try { localStorage.removeItem(LS); localStorage.removeItem(CHAT_LS); } catch (e) { /* storage blocked */ }
+    closeSheet(); setStatus('loading'); go('home'); renderChat();
+    authMode = 'login'; authScreen();
+    await WEB.signOut();
+    dirty.clear();
+  }
+  async function initWebStart() {
+    WEB.onEvent(ev => { if (ev.type === 'signedout') onSignedOut(); });
+    const h = WEB.takeHash();
+    let type = '';
+    if (h && h.error) toast(authText(h.error));
+    else if (h) { try { type = await WEB.adopt(h); } catch (e) { toast('Link kaam nahi kiya. Dobara login karein.'); } }
+    if (WEB.user()) {
+      startAccount();
+      if (type === 'recovery') passwordSheet();
+      else if (type === 'signup') toast('Email confirm ho gayi. Khush aamdeed!');
+    } else if (getFlag(GUEST)) setStatus('local');
+    else authScreen();
+  }
+  function accountCard() {
+    if (!webMode()) return '';
+    const u = WEB.user();
+    return `<section class="card"><h3>Account</h3>${u
+      ? `<p class="empty acct">${esc(u.email)}</p><div class="row"><button class="btn ghost" data-act="logout">Logout</button></div>`
+      : '<p class="empty">Abhi login nahi hai. Data sirf is phone mein hai aur AI nahi chalta.</p><div class="row"><button class="btn" data-act="auth-open">Login ya account banayein</button></div>'}</section>`;
+  }
+
+  /* install as an app (PWA) */
+  let installEv = null;
+  const standalone = () => { try { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch (e) { return false; } };
+  const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEv = e; refresh(); });
+  window.addEventListener('appinstalled', () => { installEv = null; toast('App install ho gayi'); refresh(); });
+  function installCard(always) {
+    if (window.claude || standalone() || !(installEv || isIOS()) || (!always && getFlag(INSTALL_X))) return '';
+    const later = txt => (always ? '' : `<div class="row" style="margin-top:8px">${installEv ? '<button class="btn small" data-act="install">Install karein</button>' : ''}<button class="btn small ghost" data-act="install-x">${txt}</button></div>`);
+    return installEv
+      ? `<section class="card install"><img src="icon-192.png" alt=""><div class="grow"><b>Phone par app rakhein</b><small>Home screen se foran khulti hai aur internet ke bina bhi chalti hai.</small>${always ? '<div class="row" style="margin-top:8px"><button class="btn small" data-act="install">Install karein</button></div>' : later('Baad mein')}</div></section>`
+      : `<section class="card install"><img src="icon-192.png" alt=""><div class="grow"><b>iPhone par app rakhein</b><small>Safari mein neeche Share dabayein, phir "Add to Home Screen" chunein.</small>${later('Samajh gaya')}</div></section>`;
   }
 
   /* ---------- AI, voice and downloads ---------- */
@@ -1184,6 +2016,8 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
     const quick = [['bill', 'bill', 'Naya bill'], ['udhaar', 'up', 'Udhaar diya'], ['wasooli', 'down', 'Wasooli'], ['sale', 'cash', 'Sale'], ['kharcha', 'wallet', 'Kharcha'], ['scan', 'cam', 'Register photo']]
       .map(([a, i, l]) => `<button ${a === 'bill' || a === 'scan' ? `data-act="${a}"` : `data-act="entry" data-type="${a}"`}>${icon(i)}${l}</button>`).join('');
     return `
+      ${monthCard()}
+      ${demo ? '' : installCard()}
       ${fresh ? `<section class="card welcome"><img src="logo.png" alt="Karobar AI, Smart Business. Simplified."><h2>Assalam o alaikum</h2><p>Dukaan ki baat Roman Urdu mein likhein ya bolein. Hisaab main rakhunga.</p>
         <div class="chips">${['Ali ko 500 udhaar diya', 'Aaj ki sale 12000', 'Cheeni khatam ho gayi'].map(x => `<button data-act="say" data-text="${esc(x)}">${esc(x)}</button>`).join('')}</div>
         <div class="row" style="margin-top:12px"><button class="btn ghost" data-act="demo">Demo dukaan dekhein</button><button class="btn ghost" data-act="settings">Dukaan ka naam likhein</button></div></section>` : ''}
@@ -1288,6 +2122,7 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
       ${top.length ? `<section class="card"><h3>Zyada bikne wali cheezen</h3><ul class="list">${top.map(x => `<li><div class="grow"><b>${esc(x.name)}</b></div><span class="amt">${esc(x.qty)} ${esc(x.unit)}</span></li>`).join('')}</ul></section>` : ''}
       ${ui.rep === 'day' ? `<section class="card"><h3>Galla milayein</h3><div class="grid2" style="margin-top:8px"><label class="field">Subah galle mein<input id="g-open" inputmode="numeric" placeholder="0"></label><label class="field">Abhi gin kar<input id="g-count" inputmode="numeric" placeholder="0"></label></div><p id="g-out" class="empty">Gina hua cash likhein, farq yahan dikhega.</p></section>` : ''}
       <section class="card"><div class="head"><h3>AI ka mashwara</h3><button class="btn small" data-act="advice" ${aiOn() ? '' : 'disabled'}>Mashwara lein</button></div><p class="advice" id="advice">${esc(ui.advice || (aiOn() ? 'Is report par AI se pooch sakte hain.' : 'AI is waqt band hai.'))}</p></section>
+      ${monthListCard()}
       <div class="row">${waButton(text, '', 'WhatsApp pe report')}<button class="btn ghost" data-act="copy" data-text="${esc(text)}">Report copy</button><button class="btn ghost" data-act="csv">Excel (CSV) file</button></div>`;
   }
 
@@ -1359,6 +2194,7 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
       <label class="field">AI assistant<select id="s-ai"><option value="1" ${st.aiOn !== false ? 'selected' : ''}>AI on (har zaban samajhta hai)</option><option value="0" ${st.aiOn === false ? 'selected' : ''}>AI off (built-in Roman Urdu, foran)</option></select></label>
       <label class="field">Voice ki zaban<select id="s-lang">${[['ur', 'Urdu'], ['hi', 'Hindi'], ['en', 'English'], ['', 'Phone/browser wali']].map(([v, l]) => `<option value="${v}" ${st.lang === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <button class="btn">Save karein</button></form>
+      ${accountCard()}${installCard(true)}
       <section class="card"><h3>Data</h3><div class="row" style="margin-top:8px"><button class="btn ghost" data-act="backup">Backup file</button><button class="btn ghost" data-act="restore">Backup wapas laayein</button><button class="btn ghost" data-act="csv-all">Sari entries CSV</button><button class="btn ghost" data-act="${demo ? 'demo-off' : 'demo'}">${demo ? 'Demo band karein' : 'Demo dukaan'}</button><button class="btn ghost" data-act="wipe">Sara data mitayein</button></div></section>
       <claude-share></claude-share>`);
   }
@@ -1367,6 +2203,60 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
     const cell = v => { let t = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(t) && typeof v !== 'number') t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
     const rows = [['Tareekh', 'Qisam', 'Raqam', 'Naam', 'Cheez', 'Miqdaar', 'Unit', 'Note']].concat(entries.slice().sort((a, z) => a.t - z.t).map(e => [e.d, E.TYPES[e.type].label, e.amount, e.party, e.item, e.qty || '', e.unit, e.note]));
     download(name, '﻿' + rows.map(r => r.map(cell).join(',')).join('\r\n'));
+  }
+
+  /* ---------- monthly report (PDF) ---------- */
+  const monthDays = ym => new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0).getDate();
+  const hasEntries = (s, ym) => s.s.entries.some(e => !e.del && e.d.startsWith(ym));
+  function markSeen(ym) { if (!demo && (real.s.settings.reportSeen || '') < ym) saveSettings({ reportSeen: ym }); }
+  async function savePdf(bytes, name) {
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+    if (downloads) {
+      try { await downloads.save({ filename: name, data: blob }); }
+      catch (e) { if (e.code !== 'declined') toast('PDF save nahi hui. Claude ko browser mein kholein.'); }
+    } else if (!window.claude) {
+      const a = document.createElement('a'), url = URL.createObjectURL(blob);
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 15000);
+    } else toast('Yahan file download nahi hoti. Claude ko browser mein kholein.');
+  }
+  function canShareFile() {
+    try { return typeof navigator.canShare === 'function' && navigator.canShare({ files: [new File(['x'], 'x.pdf', { type: 'application/pdf' })] }); } catch (e) { return false; }
+  }
+  /* the report is built from the data on the spot, so it is always up to date */
+  function monthSheet(ym) {
+    const s = S(), d = RPT.data(s, ym), t = d.t;
+    markSeen(ym);
+    const rows = [['Kul bikri', t.karobar], ['Maal aaya', t.kharid + t.udhaar_liya], ['Kharcha', t.kharcha], ['Wasooli', t.wasooli], ['Galla (naqad)', t.galla]];
+    openSheet(`${sheetHead(d.name + ' ki report')}
+      ${ym === E.ymd().slice(0, 7) ? '<p class="empty">Mahina abhi chal raha hai, report ab tak ke hisaab se hai.</p>' : ''}
+      <section class="card"><table class="stats"><tbody>${rows.map(([k, v]) => `<tr><th>${k}</th><td>${money(v)}</td></tr>`).join('')}<tr class="sum"><th>Andazan bachat</th><td>${money(t.bachat)}</td></tr></tbody></table></section>
+      <p class="empty">PDF mein roz ki bikri ka chart, maal ki list, kharcha, zyada bikne wali cheezen, lene dene aur stock bhi hai.</p>
+      <div class="row"><button class="btn" data-act="month-pdf" data-m="${ym}">PDF download karein</button>${canShareFile() ? `<button class="btn ghost" data-act="month-share" data-m="${ym}">PDF bhejein</button>` : ''}${waButton(RPT.summaryText(d), '', 'WhatsApp pe khulasa')}</div>`);
+  }
+  const pdfName = ym => `karobar-report-${ym}.pdf`;
+  function monthPdf(ym) {
+    try { return RPT.pdf(RPT.data(S(), ym)); } catch (e) { toast('PDF nahi ban saki. Dobara try karein.'); return null; }
+  }
+  function monthListCard() {
+    const s = S();
+    if (!s.list('entries').length) return '';
+    const all = s.list('entries'), cur = E.ymd().slice(0, 7);
+    return `<section class="card"><h3>Mahana reports (PDF)</h3><p class="empty">Har mahine ki poori report: maal kitna aaya, bikri, kharcha, bachat, udhaar aur wasooli.</p><ul class="list">${RPT.monthsWithData(s).slice(0, 24).map(ym => {
+      const t = E.totals(all, ym + '-01', ym + '-31');
+      return `<li><div class="grow"><b>${esc(RPT.monthName(ym))}</b><small>${ym === cur ? 'Chal raha hai · ' : ''}Bikri ${money(t.karobar)} · Bachat ${money(t.bachat)}</small></div><button class="btn small" data-act="month-open" data-m="${ym}">PDF</button></li>`;
+    }).join('')}</ul></section>`;
+  }
+  /* at the end of the month, and until it is looked at in the next one */
+  function monthCard() {
+    if (demo) return '';
+    const today = E.ymd(), cur = today.slice(0, 7), seen = real.s.settings.reportSeen || '';
+    const cands = Number(today.slice(8)) >= monthDays(cur) - 1 ? [cur, RPT.prevMonth(cur)] : [RPT.prevMonth(cur)];
+    const ym = cands.find(x => x > seen && hasEntries(real, x));
+    if (!ym) return '';
+    const t = E.totals(real.s.entries, ym + '-01', ym + '-31');
+    return `<section class="card"><b>${ym === cur ? `${esc(RPT.monthName(ym))} khatam hone wala hai` : `${esc(RPT.monthName(ym))} ki report tayyar hai`}</b><p class="empty" style="padding:2px 0 0">Bikri ${money(t.karobar)} · Maal aaya ${money(t.kharid + t.udhaar_liya)} · Bachat ${money(t.bachat)}</p>
+      <div class="row" style="margin-top:8px"><button class="btn small" data-act="month-open" data-m="${ym}">Report kholein (PDF)</button><button class="btn small ghost" data-act="month-x" data-m="${ym}">Baad mein</button></div></section>`;
   }
 
   /* ---------- register photo ---------- */
@@ -1396,6 +2286,22 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
 
   /* ---------- assistant chat ---------- */
   let msgs = [], busy = false, abort = null;
+  const CHAT_LS = 'karobar-chat-v1';
+  /* the talk is kept on this phone (not in the cloud) so the assistant keeps its thread after a reload */
+  function saveChat() {
+    if (demo) return;
+    try {
+      const keep = msgs.filter(m => !m.pending).slice(-40).map(m => m.role === 'user' ? { role: 'user', content: m.content } : { role: 'assistant', content: m.content, undone: !!m.undone, saved: (m.saved || []).map(l => ({ text: l.text, err: !!l.err, query: !!l.query })) });
+      localStorage.setItem(CHAT_LS, JSON.stringify({ uid: cloud.uid || cachedUid, msgs: keep }));
+    } catch (e) { /* storage blocked or full */ }
+  }
+  function loadChat(uid) {
+    try {
+      const o = JSON.parse(localStorage.getItem(CHAT_LS) || 'null');
+      if (!o || (o.uid || '') !== (uid || '') || !Array.isArray(o.msgs)) return;
+      msgs = o.msgs.filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string').map(m => m.role === 'user' ? { role: 'user', content: m.content } : { role: 'assistant', content: m.content, saved: Array.isArray(m.saved) ? m.saved : [], journals: [], undone: !!m.undone, store: null });
+    } catch (e) { /* start fresh */ }
+  }
   const greeting = 'Ji, bataiye. Udhaar, wasooli, sale, kharcha, stock ya order, jo bhi ho seedha likh dein ya bol dein.';
   function renderChat() {
     const box = $('#msgs');
@@ -1452,7 +2358,7 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
       }
     } else localReply(text, msg);
     msg.pending = false; busy = false; abort = null;
-    renderChat();
+    renderChat(); saveChat();
   }
 
   /* ---------- painting ---------- */
@@ -1463,7 +2369,7 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
     el.lastElementChild.textContent = { loading: 'Khul raha hai', cloud: 'Mehfooz', saving: 'Save ho raha', local: 'Sirf is device mein', waiting: 'Internet ka intezar', readonly: 'Cloud save band', full: 'Jagah bhar gayi', demo: 'Demo' }[s];
   }
   function paintMode() {
-    $('#mode').textContent = (aiOn() ? 'AI on' : 'Built-in Roman Urdu engine') + (dictation || webSpeech ? '' : ' · Bolne ke liye keyboard ka mic dabayein');
+    $('#mode').textContent = (aiOn() ? 'AI on' : aiBlocked ? 'AI abhi available nahi · Built-in Roman Urdu engine chal raha hai' : 'Built-in Roman Urdu engine') + (dictation || webSpeech ? '' : ' · Bolne ke liye keyboard ka mic dabayein');
   }
   function paintNav() {
     const tabs = [['home', 'home', 'Aaj'], ['khata', 'book', 'Khata'], ['chat', 'mic', 'Bolo'], ['maal', 'box', 'Maal'], ['report', 'chart', 'Report']];
@@ -1526,7 +2432,7 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
     d.todo({ text: 'Metro Traders ko call karna', due: today });
     demo = d; msgs = []; closeSheet(); go('home'); renderChat();
   }
-  function stopDemo() { demo = null; msgs = []; closeSheet(); go('home'); renderChat(); }
+  function stopDemo() { demo = null; msgs = []; loadChat(cloud.uid || cachedUid); closeSheet(); go('home'); renderChat(); }
 
   /* ---------- events ---------- */
   document.addEventListener('click', ev => {
@@ -1564,7 +2470,7 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
     else if (act === 'backup') download(`karobar-backup-${E.ymd()}.json`, JSON.stringify({ app: 'karobar-ai', v: 1, state: s.s }));
     else if (act === 'restore') { if (demo) toast('Pehle demo band karein.'); else $('#restore').click(); }
     else if (act === 'wipe') openSheet(`${sheetHead('Sara data mitayein?')}<p>${demo ? 'Demo data band ho jayega.' : 'Tamam entries, stock, order aur kaam mit jayenge. Pehle backup file le lein.'}</p><div class="row"><button class="btn warn" data-act="wipe-yes">Haan, mitayein</button><button class="btn ghost" data-act="close">Nahi</button></div>`);
-    else if (act === 'wipe-yes') { if (demo) return stopDemo(); closeSheet(); for (const c of E.COLLS) for (const r of real.list(c)) real.remove(c, r.id); msgs = []; renderChat(); toast('Data mita diya'); }
+    else if (act === 'wipe-yes') { if (demo) return stopDemo(); closeSheet(); for (const c of E.COLLS) for (const r of real.list(c)) real.remove(c, r.id); msgs = []; renderChat(); saveChat(); toast('Data mita diya'); }
     else if (act === 'demo') startDemo();
     else if (act === 'demo-off') stopDemo();
     else if (act === 'toast-undo') { if (toastUndo) toastUndo.store.undo(toastUndo.journal); $('#toast').hidden = true; toastUndo = null; }
@@ -1575,11 +2481,28 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
       const show = t => { ui.advice = t; const el = $('#advice'); if (el) el.textContent = t; };
       AI.advice(sample, s, from, to, label, show).then(show, e => show(e && e.code === 'rate_limited' ? 'AI ki limit aa gayi. Thori der baad try karein.' : 'Mashwara abhi nahi mil saka. Dobara try karein.')).finally(() => { b.disabled = false; render(); });
     } else if (act === 'mic') toggleMic();
+    else if (act === 'auth-mode') { authMode = authMode === 'login' ? 'signup' : 'login'; authScreen('', $('#a-email').value.trim()); }
+    else if (act === 'auth-forgot') authForgot();
+    else if (act === 'auth-guest') { setFlag(GUEST, true); hideAuth(); setStatus('local'); paintMode(); refresh(); }
+    else if (act === 'auth-open') { closeSheet(); authMode = 'login'; authScreen(); }
+    else if (act === 'logout') logoutSheet();
+    else if (act === 'logout-yes') logout();
+    else if (act === 'install') { const ev = installEv; if (ev) { ev.prompt(); ev.userChoice.catch(() => {}).finally(() => { installEv = null; refresh(); }); } }
+    else if (act === 'install-x') { setFlag(INSTALL_X, true); refresh(); }
+    else if (act === 'month-open') monthSheet(b.dataset.m);
+    else if (act === 'month-x') { markSeen(b.dataset.m); refresh(); }
+    else if (act === 'month-pdf') { const bytes = monthPdf(b.dataset.m); if (bytes) savePdf(bytes, pdfName(b.dataset.m)); }
+    else if (act === 'month-share') {
+      const bytes = monthPdf(b.dataset.m);
+      if (bytes) navigator.share({ files: [new File([bytes], pdfName(b.dataset.m), { type: 'application/pdf' })], title: RPT.monthName(b.dataset.m) + ' ki report' }).catch(e => { if (e && e.name !== 'AbortError') toast('Bhejna nahi ho saka. PDF download karke bhejein.'); });
+    }
   });
 
   document.addEventListener('submit', ev => {
     ev.preventDefault();
     const f = ev.target, s = S(), v = id => { const el = $('#' + id); return el ? el.value.trim() : ''; };
+    if (f.id === 'f-auth') return authSubmit();
+    if (f.id === 'f-pass') return passwordSave();
     try {
       if (f.id === 'composer') { if (busy) { if (abort) abort.abort(); return; } const t = v('say'); $('#say').value = ''; grow(); send(t); }
       else if (f.id === 'f-todo') { const t = v('todo-in'); if (!t) return; $('#todo-in').value = ''; s.todo({ text: t }); }
@@ -1633,6 +2556,10 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
     if (ev.key === 'Enter' && !ev.shiftKey && ev.target.id === 'say') { ev.preventDefault(); if (!busy) $('#composer').requestSubmit(); }
   });
 
+  /* leaving the page (switching apps, closing, reloading) must never lose the last entry */
+  window.addEventListener('pagehide', saveLocal);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveLocal(); });
+
   /* ---------- start ---------- */
   $('#gear').innerHTML = icon('gear');
   $('#cam').innerHTML = icon('cam');
@@ -1640,10 +2567,19 @@ Baqi kaam: ${store.list('todos').filter(x => !x.done).map(x => x.text + (x.due ?
   $('#mic').dataset.act = 'mic';
   $('#suggest').innerHTML = ['Aaj ki report', 'Kis kis ka udhaar hai?', 'Kya mangwana hai?', 'Is mahine ki report', 'Dukaan ke liye mashwara do'].map(x => `<button type="button" data-act="say" data-text="${esc(x)}">${esc(x)}</button>`).join('');
   loadLocal();
+  if (!window.claude && (!webMode() || getFlag(GUEST))) loadChat(cachedUid);
+  const wantTab = new URLSearchParams(location.search).get('tab');
+  if (['home', 'khata', 'chat', 'maal', 'report'].includes(wantTab)) ui.tab = wantTab;
   render();
   renderChat();
   initCloud();
   initCapabilities();
+  /* installable and offline: only on the website over https (or localhost), never inside Claude */
+  if (!window.claude && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) toast('App ka naya version aa gaya. Band karke dobara kholein.'); });
+    navigator.serviceWorker.register('sw.js').catch(() => { /* the app works without it */ });
+  }
 })();
 </script>
 </body>

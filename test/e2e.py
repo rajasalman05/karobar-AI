@@ -3,7 +3,17 @@ import pathlib, sys
 from playwright.sync_api import sync_playwright
 
 root = pathlib.Path(__file__).resolve().parent.parent
-url = (root / 'dist/index.html').as_uri()
+# Serve dist/ over http like the real site does. Headless Chrome sometimes drops localStorage
+# across a reload on file:// pages (a bare page with no app code shows it too under load), and
+# real users never open the app from file://.
+import threading, http.server, socketserver, functools
+class _Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+class _Srv(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True; daemon_threads = True
+_srv = _Srv(('127.0.0.1', 0), functools.partial(_Quiet, directory=str(root / 'dist')))
+threading.Thread(target=_srv.serve_forever, daemon=True).start()
+url = f'http://127.0.0.1:{_srv.server_address[1]}/index.html'
 shots = root / 'test'
 errors, fails = [], []
 
@@ -45,6 +55,9 @@ with sync_playwright() as p:
         ctx.route('**/fonts.googleapis.com/**', lambda r: r.abort())
         if mock:
             ctx.add_init_script(MOCK)
+        else:
+            # on its own website the app asks for a login first; these checks use the no-login mode
+            ctx.add_init_script("try{localStorage.setItem('karobar-guest','1')}catch(e){}")
         pg = ctx.new_page()
         pg.on('pageerror', lambda e: errors.append(str(e)))
         pg.goto(url)
@@ -74,6 +87,9 @@ with sync_playwright() as p:
     check('1 cheez mangwani hai' in home, 'order list alert')
     pg.reload(); pg.wait_for_timeout(400)
     check('Rs 9,700' in pg.inner_text('#main'), 'data survives reload')
+    pg.click('#nav [data-tab=chat]'); pg.wait_for_selector('#msgs .msg.user')
+    check('Ali ko 500 udhaar diya' in pg.inner_text('#msgs') and 'Ali se Rs 300 lene hain' in pg.inner_text('#msgs'), 'chat history survives reload')
+    pg.click('#nav [data-tab=home]'); pg.wait_for_timeout(150)
 
     # manual forms
     pg.click('.quick [data-type=udhaar]')
@@ -143,6 +159,55 @@ with sync_playwright() as p:
     check(pg.is_visible('#msgs') and pg.is_visible('#main'), 'desktop shows view and assistant together')
     pg.screenshot(path=str(shots / 'd-home.png'))
     check(not overflow(pg), 'no sideways scroll on desktop')
+    # 4. monthly PDF report: list of months, month-end card, download
+    import datetime, pypdf
+    today = datetime.date.today()
+    prev_last = today.replace(day=1) - datetime.timedelta(days=1)
+    prev_day = prev_last.replace(day=min(15, prev_last.day)).isoformat()
+    prev_name = prev_last.strftime('%B %Y')
+    pg = open_page(390, 780)
+    pg.click('.quick [data-type=udhaar]')
+    pg.fill('#e-amt', '1500'); pg.fill('#e-party', 'Rafiq'); pg.fill('#e-date', prev_day); pg.click('#f-entry button.btn'); pg.wait_for_timeout(300)
+    pg.click('.quick [data-type=sale]'); pg.fill('#e-amt', '900'); pg.click('#f-entry button.btn'); pg.wait_for_timeout(300)
+    home = pg.inner_text('#main')
+    check(f'{prev_name} ki report tayyar hai' in home, 'last month report card appears: ' + home[:60])
+    pg.click('[data-act=month-open]'); pg.wait_for_timeout(200)
+    check(prev_name in pg.inner_text('#sheet') and 'Rs 1,500' in pg.inner_text('#sheet'), 'month sheet shows the numbers')
+    pg.screenshot(path=str(shots / 'm-month-sheet.png'))
+    with pg.expect_download() as dl:
+        pg.click('[data-act=month-pdf]')
+    saved = shots / 'report-test.pdf'
+    dl.value.save_as(str(saved))
+    check(dl.value.suggested_filename == f'karobar-report-{prev_last.strftime("%Y-%m")}.pdf', 'pdf file name: ' + dl.value.suggested_filename)
+    raw = saved.read_bytes()
+    check(raw.startswith(b'%PDF-1.4') and len(raw) > 2000, 'downloaded file is a pdf')
+    rd = pypdf.PdfReader(str(saved))
+    txt = ' '.join(pg_.extract_text() for pg_ in rd.pages)
+    check('MAHANA REPORT' in txt and prev_name in txt and 'Rafiq' in txt and 'Rs 1,500' in txt, 'pdf text has the month, the party and the amount')
+    pg.click('#sheet [data-act=close]'); pg.wait_for_timeout(200)
+    check('ki report tayyar hai' not in pg.inner_text('#main'), 'card goes away once the report was opened')
+    pg.reload(); pg.wait_for_timeout(400)
+    check('ki report tayyar hai' not in pg.inner_text('#main'), 'and stays away after a reload')
+    pg.click('#nav [data-tab=report]'); pg.wait_for_selector('#main [data-act=month-open]')
+    rep = pg.inner_text('#main')
+    check('Mahana reports (PDF)' in rep and prev_name in rep and today.strftime('%B %Y') in rep, 'report tab lists every month')
+    pg.screenshot(path=str(shots / 'm-month-list.png'))
+    check(not overflow(pg), 'no sideways scroll on the month list')
+    pg.click('#main [data-act=month-open] >> nth=0'); pg.wait_for_timeout(200)
+    check('abhi chal raha hai' in pg.inner_text('#sheet'), 'running month is marked as running')
+
+    # the last days of a month show this month's card
+    ctx2 = b.new_context(viewport={'width': 390, 'height': 780})
+    ctx2.route('**/fonts.googleapis.com/**', lambda r: r.abort())
+    ctx2.add_init_script("try{localStorage.setItem('karobar-guest','1')}catch(e){}")
+    ctx2.clock.set_fixed_time(datetime.datetime(2026, 12, 30, 12, 0, 0))
+    pg = ctx2.new_page(); pg.on('pageerror', lambda e: errors.append(str(e))); pg.goto(url); pg.wait_for_timeout(300)
+    pg.click('.quick [data-type=sale]'); pg.fill('#e-amt', '5000'); pg.click('#f-entry button.btn'); pg.wait_for_timeout(300)
+    check('December 2026 khatam hone wala hai' in pg.inner_text('#main'), 'month-end card on the 30th: ' + pg.inner_text('#main')[:80])
+    pg.click('[data-act=month-x]'); pg.wait_for_timeout(200)
+    check('khatam hone wala hai' not in pg.inner_text('#main'), 'later dismisses the card')
+    pg.screenshot(path=str(shots / 'm-home-after.png'))
+
     b.close()
 
 print('page errors:', errors or 'none')

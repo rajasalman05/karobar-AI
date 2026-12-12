@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Karobar AI</title>
 <meta name="claude:search" content="Karobar AI is a shop assistant for small shopkeepers. Type or speak in Roman Urdu to record credit, repayments, sales, expenses and stock, then see daily and monthly reports. Green and white mobile app, a digital khata or ledger with bills and an order list.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#06391f">
+<link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Karobar AI">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
 <style>
 /* Karobar AI: light, sunlight-readable shop counter. Layout: header, one scrolling view, thumb nav; on wide screens a rail, the view and the assistant side by side. */
@@ -136,6 +143,20 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
 .toast{position:fixed;left:12px;right:12px;bottom:84px;margin:0 auto;max-width:460px;background:var(--ink);color:#fff;border-radius:14px;padding:11px 14px;display:flex;gap:12px;align-items:center;justify-content:space-between;z-index:30;font-size:14px;white-space:pre-line}
 .toast button{color:#8fe383;font-weight:700;flex:none}
 
+.auth{position:fixed;inset:0;z-index:25;background:var(--paper);overflow-y:auto;display:flex;justify-content:center;padding:24px 16px}
+.authbox{width:100%;max-width:400px;margin:auto 0;display:flex;flex-direction:column;gap:12px}
+.authbox h1{font:800 22px var(--display);margin:0;text-align:center;text-wrap:balance}
+.authbox form{display:flex;flex-direction:column;gap:10px}
+.authlogo{width:120px;height:120px;align-self:center;border-radius:50%}
+.authsub,.authbox small{color:var(--muted);text-align:center;font-size:14px}
+.authnote{background:var(--mint);border:1px solid #b9ddc0;border-radius:12px;padding:10px 12px;font-size:14px}
+.authnote.err{background:var(--dene-bg);border-color:#f2c3bf;color:var(--dene)}
+.authlinks{display:flex;flex-direction:column;align-items:center}
+.authlinks button{color:var(--green);font-weight:700;padding:10px 8px;min-height:44px}
+.install{display:flex;gap:12px;align-items:flex-start}
+.install>img{width:44px;height:44px;border-radius:10px;flex:none}
+.acct{overflow-wrap:anywhere}
+
 @media (min-width:1000px){
   .app{grid-template-columns:190px minmax(0,1fr) 390px}
   .top,.banner{grid-column:1/-1}
@@ -174,6 +195,7 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
   <nav class="nav" id="nav" aria-label="App ke hisse"></nav>
 </div>
 <div class="overlay" id="overlay" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+<div class="auth" id="auth" hidden></div>
 <div class="toast" id="toast" role="status" hidden></div>
 <input type="file" id="photo" accept="image/*" hidden>
 <input type="file" id="restore" accept="application/json,.json" hidden>
@@ -182,6 +204,12 @@ aside{grid-row:3;display:none;flex-direction:column;min-height:0;min-width:0;bac
 </script>
 <script>
 /*AI*/
+</script>
+<script>
+/*WEB*/
+</script>
+<script>
+/*REPORT*/
 </script>
 <script>
 /*APP*/
