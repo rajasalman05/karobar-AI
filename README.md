@@ -27,3 +27,9 @@ The page was published as a Claude artifact and uses Claude's page capabilities 
 - Own backend with login and a database (for example Supabase), so each shop's data lives under its own account.
 - An AI endpoint on a server holding the API key. `AI.ask` in `src/ai.js` is the only place that calls the model.
 - Replace the capability calls in `src/app.js` (`claude.use(...)`) with your own services.
+
+## Deploy on Vercel
+
+`vercel.json` serves the ready-made `dist/` folder as a static site, with no build step. In Vercel choose Add New, Project, import this repo, and press Deploy. After changing anything in `src/`, run `python3 build.py` and commit the new `dist/index.html`.
+
+On Vercel the page runs outside Claude, so it works in local mode: data stays in that browser, the built-in Roman Urdu engine answers, and AI, cloud sync and register photo scan are off until you add your own backend.
