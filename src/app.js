@@ -33,17 +33,37 @@
   const real = new E.Store(E.emptyState(), (c, r) => { dirty.add(E.docKey(c, r)); persist(); refresh(); });
   const S = () => demo || real;
 
+  let saveFailed = false, damaged = false;
   function loadLocal() {
+    let raw = null;
+    try { raw = localStorage.getItem(LS); } catch (e) { return; /* no browser storage here */ }
+    if (!raw) return;
     try {
-      const o = JSON.parse(localStorage.getItem(LS) || 'null');
-      if (!o || !o.state) return;
+      const o = JSON.parse(raw);
+      if (!o || !o.state || !E.COLLS.every(c => Array.isArray(o.state[c] || []))) throw new Error('bad');
       cachedUid = o.uid || '';
       real.s = Object.assign(E.emptyState(), o.state);
-    } catch (e) { /* no browser storage here */ }
+    } catch (e) {
+      /* keep the unreadable copy so the next save cannot destroy it */
+      try { localStorage.setItem(LS + '-damaged-' + Date.now(), raw); damaged = true; } catch (x) { /* full */ }
+    }
   }
   function saveLocal() {
-    try { localStorage.setItem(LS, JSON.stringify({ uid: cloud.uid || cachedUid, state: real.s })); } catch (e) { /* storage full or blocked */ }
+    const uid = cloud.uid || cachedUid;
+    try {
+      /* another tab may have written since we loaded: keep its records too */
+      try {
+        const o = JSON.parse(localStorage.getItem(LS) || 'null');
+        if (o && o.state && (o.uid || '') === uid && E.merge(real.s, o.state)) refresh();
+      } catch (e) { /* unreadable copy: overwrite, loadLocal already kept it */ }
+      localStorage.setItem(LS, JSON.stringify({ uid, state: real.s }));
+      if (saveFailed) { saveFailed = false; paintStatus(); }
+    } catch (e) {
+      if (!saveFailed && !cloud.col) toast('Phone mein save nahi ho raha! Settings se Backup file le lein.');
+      saveFailed = true; paintStatus();
+    }
   }
+  const saveNow = () => { clearTimeout(saveTimer); saveLocal(); flush(); };
   function persist() {
     clearTimeout(saveTimer); saveTimer = setTimeout(saveLocal, 150);
     clearTimeout(flushTimer); flushTimer = setTimeout(flush, 900);
@@ -100,7 +120,10 @@
         for (const d of snap.docs) { const body = d.data(); remote.set(d.id, body); if (E.absorb(real.s, d.id, JSON.parse(JSON.stringify(body)))) changed = true; }
         if (!snap.metadata.fromCache) {
           clearTimeout(slow);
-          if (!cloud.ready) { cloud.ready = true; markMissing(remote); setStatus('cloud'); clearTimeout(flushTimer); flushTimer = setTimeout(flush, 300); }
+          const first = !cloud.ready;
+          cloud.ready = true; markMissing(remote);
+          if (first) setStatus('cloud');
+          if (first || (dirty.size && !cloud.busy)) { clearTimeout(flushTimer); flushTimer = setTimeout(flush, 300); }
         }
         if (changed) { saveLocal(); refresh(); }
       }, () => { clearTimeout(slow); setStatus('local'); });
@@ -155,11 +178,12 @@
 
   async function download(filename, data) {
     if (downloads) {
-      try { await downloads.save({ filename, data }); }
+      try { await downloads.save({ filename, data }); return true; }
       catch (e) { if (e.code !== 'declined') toast('File save nahi hui. Dobara try karein.'); }
     } else if (!window.claude) {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([data])); a.download = filename; a.click();
+      return true;
     } else toast('Yahan file download nahi hoti. Claude ko browser mein kholein.');
   }
   async function copy(text) {
@@ -168,7 +192,9 @@
   }
   const waLink = (text, phone) => {
     let n = String(phone || '').replace(/\D/g, '');
-    if (n.startsWith('0')) n = '92' + n.slice(1);
+    if (n.startsWith('00')) n = n.slice(2);
+    else if (n.startsWith('0')) n = '92' + n.slice(1);
+    else if (n.length === 10 && n.startsWith('3')) n = '92' + n;
     return 'https://wa.me/' + n + '?text=' + encodeURIComponent(text);
   };
   const waButton = (text, phone, label) => `<a class="btn ghost" href="${esc(waLink(text, phone))}" target="_blank" rel="noopener">${esc(label)}</a>`;
@@ -187,6 +213,14 @@
   const sheetHead = t => `<div class="head"><h2>${esc(t)}</h2><button class="iconbtn" data-act="close" aria-label="Band karein">${icon('x')}</button></div>`;
   const partyOptions = () => `<datalist id="dl-party">${S().list('parties').map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>`;
   const itemOptions = () => `<datalist id="dl-item">${S().list('products').map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>`;
+
+  /* ---------- backup reminder ---------- */
+  const BK = LS + '-last-backup';
+  function needsBackup() {
+    if (demo || cloud.col || S().list('entries').length < 10) return false;
+    try { return Date.now() - Number(localStorage.getItem(BK) || 0) > 7 * 864e5; } catch (e) { return false; }
+  }
+  const backedUp = () => { try { localStorage.setItem(BK, String(Date.now())); } catch (e) { /* blocked */ } };
 
   /* ---------- views ---------- */
   const ui = { tab: 'home', khata: 'cust', maal: 'stock', rep: 'day', day: E.ymd(), month: E.ymd().slice(0, 7), q: '', advice: '' };
@@ -208,7 +242,7 @@
     const quick = [['bill', 'bill', 'Naya bill'], ['udhaar', 'up', 'Udhaar diya'], ['wasooli', 'down', 'Wasooli'], ['sale', 'cash', 'Sale'], ['kharcha', 'wallet', 'Kharcha'], ['scan', 'cam', 'Register photo']]
       .map(([a, i, l]) => `<button ${a === 'bill' || a === 'scan' ? `data-act="${a}"` : `data-act="entry" data-type="${a}"`}>${icon(i)}${l}</button>`).join('');
     return `
-      ${fresh ? `<section class="card welcome"><img src="logo.png" alt="Karobar AI, Smart Business. Simplified."><h2>Assalam o alaikum</h2><p>Dukaan ki baat Roman Urdu mein likhein ya bolein. Hisaab main rakhunga.</p>
+      ${fresh ? `<section class="card welcome"><h2>Assalam o alaikum</h2><p>Dukaan ki baat Roman Urdu mein likhein ya bolein. Hisaab main rakhunga.</p>
         <div class="chips">${['Ali ko 500 udhaar diya', 'Aaj ki sale 12000', 'Cheeni khatam ho gayi'].map(x => `<button data-act="say" data-text="${esc(x)}">${esc(x)}</button>`).join('')}</div>
         <div class="row" style="margin-top:12px"><button class="btn ghost" data-act="demo">Demo dukaan dekhein</button><button class="btn ghost" data-act="settings">Dukaan ka naam likhein</button></div></section>` : ''}
       <section class="hero"><div class="awning"></div>
@@ -218,6 +252,7 @@
         <dl><div><dt>Naqad sale</dt><dd>${money(t.sale)}</dd></div><div><dt>Wasooli</dt><dd>${money(t.wasooli)}</dd></div><div><dt>Udhaar diya</dt><dd>${money(t.udhaar)}</dd></div><div><dt>Kharcha aur adaigi</dt><dd>${money(t.cashOut)}</dd></div></dl>
       </section>
       <div class="quick">${quick}</div>
+      ${needsBackup() ? '<section class="card"><div class="head"><h3>Khata sirf is phone mein hai</h3><button class="btn small" data-act="backup">Backup lein</button></div><p class="empty">Hafte mein ek baar file save kar lein taake data gum na ho.</p></section>' : ''}
       <div class="duo">
         <button class="l" data-act="go-khata" data-v="cust"><span>Lene hain</span><span class="num">${money(b.lene)}</span></button>
         <button class="d" data-act="go-khata" data-v="sup"><span>Dene hain</span><span class="num">${money(b.dene)}</span></button>
@@ -325,6 +360,13 @@
   }
 
   /* ---------- forms ---------- */
+  function number(text, label) {
+    const t = String(text).replace(/,/g, '').trim();
+    if (t === '') return '';
+    const n = Number(t);
+    if (!Number.isFinite(n) || n < 0) throw new Error(`${label} mein sirf number likhein.`);
+    return n;
+  }
   function entrySheet(type, party) {
     const t = E.TYPES[type];
     const needsParty = t.cust || t.sup, goods = ['sale', 'udhaar', 'kharid', 'udhaar_liya'].includes(type);
@@ -431,7 +473,7 @@
       const body = [m.content, ...answers].filter(Boolean).join('\n');
       return `<div class="msg bot"><img src="bot.png" alt=""><div style="min-width:0">${saved.map(l => `<div class="saved ${l.err ? 'err' : ''} ${m.undone && !l.err ? 'undone' : ''}" style="white-space:pre-wrap">${esc(l.text)}</div>`).join('')}
         ${body || m.pending ? `<div class="bubble">${esc(body || 'Soch raha hoon...')}</div>` : ''}
-        ${m.journals && m.journals.some(j => j.length) && !m.pending ? (m.undone ? '<small class="empty">Wapas le liya</small>' : `<button class="btn small ghost" style="margin-top:6px" data-act="undo" data-i="${i - 1}">Wapas lo</button>`) : ''}</div></div>`;
+        ${m.journals && m.journals.some(j => j.length) && !m.pending ? (m.undone ? '<small class="empty">Wapas le liya</small>' : `<button class="undo" data-act="undo" data-i="${i - 1}">Wapas lo</button>`) : ''}</div></div>`;
     }).join('');
     box.scrollTop = box.scrollHeight;
     $('#send').innerHTML = busy ? icon('x') : icon('send');
@@ -444,7 +486,7 @@
       const r = E.run(s, actions, { today: E.ymd() });
       msg.saved = r.lines; msg.journals = [r.journal];
     }
-    if (unknown.length) msg.content = [msg.content, `Ye samajh nahi aaya: "${unknown.join('; ')}"\nAise likhein: "Ali ko 500 udhaar", "Ali ne 200 wapas diye", "sale 3000", "bijli bill 2500", "cheeni khatam".`].filter(Boolean).join('\n');
+    if (unknown.length) msg.content = [msg.content, `Ye samajh nahi aaya: "${unknown.join('; ')}"\nAise likhein: "Ali ko 500 udhaar", "Ali ne 200 wapas diye", "sale 3000", "bijli bill 2500", "cheeni khatam".\nJo hua nahi ("nahi diya", "kal dunga") wo save nahi hota.`].filter(Boolean).join('\n');
   }
   async function send(text) {
     text = String(text || '').trim();
@@ -482,12 +524,12 @@
   /* ---------- painting ---------- */
   function paintStatus() {
     const el = $('#sync');
-    const s = demo ? 'demo' : cloud.status;
+    const s = demo ? 'demo' : saveFailed && cloud.status !== 'cloud' ? 'unsaved' : cloud.status;
     el.dataset.s = s;
-    el.lastElementChild.textContent = { loading: 'Khul raha hai', cloud: 'Mehfooz', saving: 'Save ho raha', local: 'Sirf is device mein', waiting: 'Internet ka intezar', readonly: 'Cloud save band', full: 'Jagah bhar gayi', demo: 'Demo' }[s];
+    el.lastElementChild.textContent = { loading: 'Khul raha hai', cloud: 'Mehfooz', saving: 'Save ho raha', local: 'Sirf is device mein', waiting: 'Internet ka intezar', readonly: 'Cloud save band', full: 'Jagah bhar gayi', unsaved: 'Save nahi hua!', demo: 'Demo' }[s];
   }
   function paintMode() {
-    $('#mode').textContent = (aiOn() ? 'AI on' : 'Built-in Roman Urdu engine') + (dictation || webSpeech ? '' : ' · Bolne ke liye keyboard ka mic dabayein');
+    $('#mode').textContent = (aiOn() ? 'AI on' : 'AI ke baghair: seedha Roman Urdu mein likhein') + (dictation || webSpeech ? '' : ' · Bolne ke liye keyboard ka mic dabayein');
   }
   function paintNav() {
     const tabs = [['home', 'home', 'Aaj'], ['khata', 'book', 'Khata'], ['chat', 'mic', 'Bolo'], ['maal', 'box', 'Maal'], ['report', 'chart', 'Report']];
@@ -576,7 +618,14 @@
     else if (act === 'stk') { const p = s.get('products', id); if (p) s.stock({ name: p.name, action: Number(b.dataset.d) > 0 ? 'add' : 'remove', qty: 1 }); }
     else if (act === 'del-entry') toast('Entry mita di', s.deleteEntry(id));
     else if (act === 'todo-done') { const x = s.get('todos', id); if (x) withUndo(() => s.put('todos', Object.assign({}, x, { done: true })), 'Kaam mukammal'); }
-    else if (act === 'order-done') { const o = s.get('orders', id); if (o) withUndo(() => (o.qty ? s.stock({ name: o.name, action: 'add', qty: o.qty, unit: o.unit }) : s.put('orders', Object.assign({}, o, { done: true }))), o.qty ? `${o.name}: ${o.qty} ${o.unit} stock mein add` : `${o.name} aa gaya`); }
+    else if (act === 'order-done') {
+      const o = s.get('orders', id);
+      if (!o) return;
+      const p = s.findProduct(o.name);
+      const fits = !p || !p.qty || E.convert(o.qty, o.unit, p.unit) !== null;
+      withUndo(() => (o.qty && fits ? s.stock({ name: o.name, action: 'add', qty: o.qty, unit: o.unit }) : s.put('orders', Object.assign({}, o, { done: true }))),
+        !fits ? `${o.name} aa gaya. Stock ${p.unit} mein hai, khud add karein.` : o.qty ? `${o.name}: ${o.qty} ${o.unit} stock mein add` : `${o.name} aa gaya`);
+    }
     else if (act === 'order-del') withUndo(() => s.remove('orders', id), 'List se hata diya');
     else if (act === 'seg') { ui[b.dataset.k] = b.dataset.v; ui.q = ''; ui.advice = ''; render(); }
     else if (act === 'go-khata') { ui.khata = b.dataset.v; go('khata'); }
@@ -585,7 +634,7 @@
     else if (act === 'copy') copy(b.dataset.text);
     else if (act === 'csv') { const [from, to] = range(); csv(s.list('entries').filter(e => e.d >= from && e.d <= to), `karobar-${from}.csv`); }
     else if (act === 'csv-all') csv(s.list('entries'), 'karobar-entries.csv');
-    else if (act === 'backup') download(`karobar-backup-${E.ymd()}.json`, JSON.stringify({ app: 'karobar-ai', v: 1, state: s.s }));
+    else if (act === 'backup') download(`karobar-backup-${E.ymd()}.json`, JSON.stringify({ app: 'karobar-ai', v: 1, state: s.s })).then(ok => { if (ok && !demo) { backedUp(); refresh(); } });
     else if (act === 'restore') { if (demo) toast('Pehle demo band karein.'); else $('#restore').click(); }
     else if (act === 'wipe') openSheet(`${sheetHead('Sara data mitayein?')}<p>${demo ? 'Demo data band ho jayega.' : 'Tamam entries, stock, order aur kaam mit jayenge. Pehle backup file le lein.'}</p><div class="row"><button class="btn warn" data-act="wipe-yes">Haan, mitayein</button><button class="btn ghost" data-act="close">Nahi</button></div>`);
     else if (act === 'wipe-yes') { if (demo) return stopDemo(); closeSheet(); for (const c of E.COLLS) for (const r of real.list(c)) real.remove(c, r.id); msgs = []; renderChat(); toast('Data mita diya'); }
@@ -613,13 +662,15 @@
         $('#order-in').value = '';
         s.order(m ? { name: m[3], qty: Number(m[1]), unit: (m[2] || '').toLowerCase().replace('kilo', 'kg') } : { name: t });
       } else if (f.id === 'f-entry') {
-        const amount = Number(v('e-amt').replace(/,/g, ''));
-        const { journal } = s.batch(() => s.addEntry({ type: f.dataset.type, amount, party: v('e-party'), item: v('e-item'), qty: Number(v('e-qty')), unit: (s.findProduct(v('e-item')) || {}).unit, note: v('e-note'), date: v('e-date') }));
+        const amount = number(v('e-amt'), 'Raqam');
+        const qty = Number(number(v('e-qty'), 'Miqdaar'));
+        const { journal } = s.batch(() => s.addEntry({ type: f.dataset.type, amount, party: v('e-party'), item: v('e-item'), qty, unit: (s.findProduct(v('e-item')) || {}).unit, note: v('e-note'), date: v('e-date') }));
         closeSheet(); toast(`${E.TYPES[f.dataset.type].label}: ${money(amount)} save ho gaya`, journal);
       } else if (f.id === 'f-phone') { s.saveParty({ name: f.dataset.name, phone: v('phone') }); $('#phone').blur(); toast('Number save ho gaya'); partySheet(f.dataset.name); }
       else if (f.id === 'f-product') {
         const old = f.dataset.id ? s.get('products', f.dataset.id) : null;
-        s.stock({ name: v('p-name'), action: v('p-qty') === '' ? 'none' : 'set', qty: Number(v('p-qty')), unit: v('p-unit'), price: v('p-price') === '' ? 0 : v('p-price'), min: v('p-min') === '' ? 0 : v('p-min') });
+        const qty = number(v('p-qty'), 'Stock');
+        s.stock({ name: v('p-name'), action: qty === '' ? 'none' : 'set', qty, unit: v('p-unit'), price: number(v('p-price'), 'Rate') || 0, min: number(v('p-min'), 'Kam ki had') || 0, reunit: true });
         closeSheet(); toast(old ? 'Cheez update ho gayi' : 'Cheez add ho gayi');
       } else if (f.id === 'f-settings') { saveSettings({ shop: v('s-shop'), owner: v('s-owner'), aiOn: v('s-ai') === '1', lang: $('#s-lang').value }); langFailed = false; closeSheet(); toast('Settings save ho gayi'); }
     } catch (e) { toast(e.message); }
@@ -643,18 +694,34 @@
       file.text().then(t => {
         const o = JSON.parse(t);
         if (!o || o.app !== 'karobar-ai' || !o.state) throw new Error('bad');
-        let n = 0;
-        for (const c of E.COLLS) for (const r of Array.isArray(o.state[c]) ? o.state[c] : []) {
-          const ok = r && typeof r.id === 'string' && !r.del && (c !== 'entries' || (E.TYPES[r.type] && /^\d{4}-\d{2}-\d{2}$/.test(r.d) && r.amount > 0));
-          if (ok) { real.put(c, r); n++; }
-        }
-        closeSheet(); toast(`Backup se ${n} records wapas aa gaye`);
+        const { added, bad } = E.restore(real, o.state);
+        const st = o.state.settings || {};
+        if (!real.s.settings.shop && typeof st.shop === 'string' && st.shop) saveSettings({ shop: st.shop, owner: String(st.owner || '') });
+        closeSheet(); toast(`Backup se ${added} records wapas aa gaye${bad ? `, ${bad} kharab thay` : ''}`);
       }).catch(() => toast('Ye Karobar AI ki backup file nahi hai.'));
     }
   });
   document.addEventListener('keydown', ev => {
     if (ev.key === 'Escape') closeSheet();
     if (ev.key === 'Enter' && !ev.shiftKey && ev.target.id === 'say') { ev.preventDefault(); if (!busy) $('#composer').requestSubmit(); }
+  });
+
+  let today = E.ymd();
+  function newDay() {
+    const now = E.ymd();
+    if (now === today) return;
+    if (ui.day === today) ui.day = now;
+    if (ui.month === today.slice(0, 7)) ui.month = now.slice(0, 7);
+    today = now; refresh();
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); else newDay(); });
+  window.addEventListener('pagehide', saveNow);
+  window.addEventListener('storage', e => {
+    if (e.key !== LS || !e.newValue) return;
+    try {
+      const o = JSON.parse(e.newValue);
+      if (o && o.state && (o.uid || '') === (cloud.uid || cachedUid) && E.merge(real.s, o.state)) refresh();
+    } catch (x) { /* ignore a half written copy */ }
   });
 
   /* ---------- start ---------- */
@@ -664,7 +731,10 @@
   $('#mic').dataset.act = 'mic';
   $('#suggest').innerHTML = ['Aaj ki report', 'Kis kis ka udhaar hai?', 'Kya mangwana hai?', 'Is mahine ki report', 'Dukaan ke liye mashwara do'].map(x => `<button type="button" data-act="say" data-text="${esc(x)}">${esc(x)}</button>`).join('');
   loadLocal();
+  /* ask the browser not to throw the khata away when space runs low */
+  if (!window.claude && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   render();
+  if (damaged) toast('Purana data parha nahi gaya. Uski copy mehfooz rakhi hai, mitayein mat.');
   renderChat();
   initCloud();
   initCapabilities();
